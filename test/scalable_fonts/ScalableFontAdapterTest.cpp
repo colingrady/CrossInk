@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
     std::ifstream file(std::string(argv[1]) + "/" + names[i] + ".ttf", std::ios::binary);
     bytes[i] = {std::istreambuf_iterator<char>(file), {}};
     assert(builtin[i].openMemory(bytes[i].data(), bytes[i].size()));
+    if (i % 4) builtin[i].setEmphasized();
     assert(builtin[i].probeGlyph('T', 12));
     const auto* latin = builtin[i].atSize(12)->data;
     assert(!latin->shapeHandler);
@@ -132,6 +133,32 @@ int main(int argc, char** argv) {
     });
     std::printf("Three styles, one size: %zu glyphs, %td rasterized again\n", page.size(), rasterizedAgain);
     assert(size_t(rasterizedAgain) * 50 < page.size());
+  }
+  // Regular text comes first. Bold and italic glyphs alone overfill the 512 slots
+  // here, before and after the regular ones, yet no regular glyph loses its slot.
+  {
+    const auto draw = [&](const size_t face, const uint32_t cp) -> const uint8_t* {
+      const auto* data = builtin[face].atSize(16)->data;
+      const EpdGlyph glyph = *data->dynamicGlyphHandler(data->glyphMissCtx, cp);
+      return glyph.width && glyph.height ? data->bitmapHandler(data->glyphMissCtx, &glyph) : nullptr;
+    };
+    const auto drawEmphasized = [&] {
+      size_t drawn = 0;
+      for (size_t face = 1; face < 4; ++face)
+        for (uint32_t cp = 33; cp < 0x180; ++cp)
+          if (builtin[face].hasCodepoint(cp) && draw(face, cp)) ++drawn;
+      return drawn;
+    };
+    const auto emphasized = drawEmphasized();
+    assert(emphasized > 512);
+    std::vector<const uint8_t*> regular;
+    for (uint32_t cp = 33; cp < 127; ++cp) regular.push_back(draw(0, cp));
+    drawEmphasized();
+    size_t lost = 0;
+    for (uint32_t cp = 33; cp < 127; ++cp) lost += draw(0, cp) != regular[cp - 33];
+    std::printf("Regular text first: %zu regular glyphs beside %zu bold and italic, %zu lost\n", regular.size(),
+                emphasized, lost);
+    assert(lost == 0);
   }
   // Cross the 512 KiB arena budget with unique foreground glyphs, keeping a
   // small sample from the recent region. Those bitmaps should still be cache

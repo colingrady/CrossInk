@@ -15,7 +15,7 @@
 
 ### Changed
 
-- Draw EPUB pages with many bold and italic words faster on ESP32-S3 readers. Their letters now stay ready between pages instead of being prepared again.
+- Draw EPUB pages with bold and italic words faster on ESP32-S3 readers. Letters stay ready between pages, and regular text comes first when space runs out.
 - Render EPUB and BMP images faster on ESP32-S3 readers, including when decoding images for the first time (adapted from CrossPoint #4575).
 - Use the screen's measured gray levels for unfiltered book covers and custom sleep images where supported (adapted from CrossPoint #4774).
 - Reduce screen flicker during font and plugin downloads, Calibre transfers, and firmware updates by refreshing only the changing area on supported displays (adapted from CrossPoint #4799).
