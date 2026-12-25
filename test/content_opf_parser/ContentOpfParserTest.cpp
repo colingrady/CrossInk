@@ -360,3 +360,20 @@ TEST(ContentOpfParserMetadata, SyncIdentifierPrefixesAndBounds) {
   parse(bounded, huge);
   EXPECT_TRUE(bounded.isbn.empty());
 }
+
+TEST(ContentOpfParserMetadata, ResolvesEverySpineItemWhenTheManifestSpansManyBufferedWrites) {
+  std::string xml = "<package><manifest>";
+  for (int i = 0; i < 300; ++i) {
+    const auto n = std::to_string(i);
+    xml += "<item id=\"item-" + n + "\" href=\"text/part-" + n + ".xhtml\" media-type=\"application/xhtml+xml\"/>";
+  }
+  xml += "</manifest><spine>";
+  // The last rows are still buffered when the manifest closes.
+  for (int i = 299; i >= 0; --i) xml += "<itemref idref=\"item-" + std::to_string(i) + "\"/>";
+  xml += "</spine></package>";
+  BookMetadataCache cache;
+  ContentOpfParser parser(kMissingCachePath, kContentPath, xml.size(), &cache);
+  parse(parser, xml);
+  ASSERT_EQ(cache.spine.size(), 300u);
+  for (int i = 0; i < 300; ++i) EXPECT_EQ(cache.spine[i], "OPS/text/part-" + std::to_string(299 - i) + ".xhtml");
+}
