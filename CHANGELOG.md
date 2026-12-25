@@ -15,6 +15,7 @@
 
 ### Changed
 
+- Lay out and draw EPUB text faster on ESP32-S3 readers by remembering the spacing of more letter pairs. This uses 24 KB more PSRAM.
 - Render EPUB and BMP images faster on ESP32-S3 readers, including when decoding images for the first time (adapted from CrossPoint #4575).
 - Use the screen's measured gray levels for unfiltered book covers and custom sleep images where supported (adapted from CrossPoint #4774).
 - Reduce screen flicker during font and plugin downloads, Calibre transfers, and firmware updates by refreshing only the changing area on supported displays (adapted from CrossPoint #4799).
