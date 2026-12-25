@@ -38,6 +38,7 @@
 #include "Epub/parsers/ContentOpfParser.h"
 #include "Epub/parsers/TocNavParser.h"
 #include "Epub/parsers/TocNcxParser.h"
+#include "OpenProtectedBook.h"
 
 namespace {
 constexpr int kDefaultThumbHeight = 180;
@@ -1168,7 +1169,7 @@ Epub::CssParseStatus Epub::parseCssFiles(const bool forceRebuild, const bool pre
 }
 
 bool Epub::openProtection() const {
-  decryptor = freeink::content::openProtectedBook(filepath, protectionError);
+  decryptor = freeink::content::openProtectedBook(filepath, protectionError, &zipDirectoryCache);
   if (!protectionError.empty()) LOG_ERR("EBP", "Protected book: %s", protectionError.c_str());
   return protectionError.empty();
 }
