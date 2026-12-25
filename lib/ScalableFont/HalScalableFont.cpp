@@ -448,8 +448,14 @@ bool HalScalableFont::openMemory(const uint8_t* bytes, size_t size) {
   return openMemory(bytes, size, options);
 }
 
-bool HalScalableFont::openMemory(const uint8_t* bytes, size_t size,
-                                 const freeink::font::FtFont::RenderOptions& options) {
+bool HalScalableFont::openBuiltin(const uint8_t* bytes, const size_t size, const uint32_t identity) {
+  if (!inspectMemory(bytes, size)) return false;
+  freeink::font::FtFont::RenderOptions options;
+  options.hinting = freeink::font::FtFont::HintingMode::Auto;
+  return openSource(bytes, size, false, options, identity ^ AdapterRevision);
+}
+
+bool HalScalableFont::inspectMemory(const uint8_t* bytes, const size_t size) {
   lastLoadError_ = FontLoadError::Unsupported;
   if (!bytes || truetype::inspect(size, [&](size_t offset, uint8_t* dest, size_t count) {
                   std::memcpy(dest, bytes + offset, count);
@@ -459,6 +465,12 @@ bool HalScalableFont::openMemory(const uint8_t* bytes, size_t size,
     return false;
   }
   fontDataFailure_ = false;
+  return true;
+}
+
+bool HalScalableFont::openMemory(const uint8_t* bytes, size_t size,
+                                 const freeink::font::FtFont::RenderOptions& options) {
+  if (!inspectMemory(bytes, size)) return false;
   const auto summary = summarizeFontBytes(bytes, size);
   integrityChecksum_ = summary.checksum;
   integrityMismatch_ = summary.integrityMismatch;
