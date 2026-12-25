@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -104,6 +106,32 @@ int main(int argc, char** argv) {
     const auto warmUs =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - warmStart).count();
     std::printf("TTF collision regression: 60 warm bitmap lookups, 0 replacements, %lld us\n", (long long)warmUs);
+  }
+  // English prose with bold and italic words uses about 220 glyphs. They fit in 512
+  // slots, so drawing them again must not rasterize more than a stray few again.
+  {
+    struct Drawn {
+      const EpdFontData* data;
+      EpdGlyph glyph;
+      const uint8_t* pixels;
+    };
+    std::vector<Drawn> page;
+    for (size_t face = 0; face < 3; ++face) {
+      const auto* data = builtin[face].atSize(14)->data;
+      for (uint32_t cp = 33; cp < 127; ++cp) {
+        if (!std::isalnum(int(cp)) && !std::strchr(".,;:!?-()'\"", int(cp))) continue;
+        const EpdGlyph glyph = *data->dynamicGlyphHandler(data->glyphMissCtx, cp);
+        const auto* pixels = data->bitmapHandler(data->glyphMissCtx, &glyph);
+        assert(pixels);
+        page.push_back({data, glyph, pixels});
+      }
+    }
+    // A glyph that lost its slot is rasterized again at a new address.
+    const auto rasterizedAgain = std::count_if(page.begin(), page.end(), [](const Drawn& drawn) {
+      return drawn.data->bitmapHandler(drawn.data->glyphMissCtx, &drawn.glyph) != drawn.pixels;
+    });
+    std::printf("Three styles, one size: %zu glyphs, %td rasterized again\n", page.size(), rasterizedAgain);
+    assert(size_t(rasterizedAgain) * 50 < page.size());
   }
   // Cross the 512 KiB arena budget with unique foreground glyphs, keeping a
   // small sample from the recent region. Those bitmaps should still be cache

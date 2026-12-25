@@ -150,7 +150,10 @@ struct Runtime {
 
   static size_t cacheIndex(const uint32_t cacheId, const uint32_t glyphOrCodepoint, const uint8_t points,
                            const size_t slots) {
-    return (glyphOrCodepoint * 31u + points * 7u + cacheId) % slots;
+    // Letters and faces have nearly consecutive IDs. Without mixing, 'A', 'b' and their
+    // bold and italic forms share one set of four slots and keep evicting each other.
+    const uint32_t mixed = (glyphOrCodepoint * 31u + points * 7u + cacheId) * 0x9E3779B1u;
+    return (mixed >> 16) % slots;
   }
 
   // Four candidates within the existing table let different faces/sizes share
