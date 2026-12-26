@@ -16,6 +16,8 @@
 
 // Borrows the app's render mutex when already held; otherwise owns it for
 // this scope. A whole draw retains the outer RenderLock and borrowed pixels.
+// Nested scopes on one task cost nothing, so an outer scope must not release a
+// RenderLock it borrowed.
 class ScalableFontAccess {
  public:
   static void configure(SemaphoreHandle_t mutex);
