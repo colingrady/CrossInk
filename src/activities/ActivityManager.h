@@ -144,6 +144,8 @@ class ActivityManager {
   bool hasReaderRenderStack = false;
   enum RenderWork : uint8_t { FullRender = 1, IdleRender = 2, IdleChapter = 4 };
   std::atomic<uint8_t> queuedRenderWork{0};
+  // Guarded by RenderLock: the screen below the open overlay had its chance to prepare.
+  bool overlayClosePrepared = false;
   void notifyRenderTask(RenderWork work);
   // Guarded by RenderLock. Entry may explicitly render a ready loading screen
   // with requestUpdateAndWait(), but stale/asynchronous notifications must wait.

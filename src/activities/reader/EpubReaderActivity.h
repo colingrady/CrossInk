@@ -149,12 +149,13 @@ class EpubReaderActivity final : public Activity {
 #if CROSSINK_EPUB_PRERENDER
   struct PrerenderKey {
     int spine, page, pageCount, fontId, top, left;
-    uint32_t layout;
-    uint8_t orientation, darkness;
+    uint32_t layout, ttfRendering;
+    uint8_t orientation, darkness, twoTone;
     bool operator==(const PrerenderKey&) const = default;
   };
   PrerenderKey prerenderKey(int page, int fontId, int top, int left) const;
-  void prerenderAdjacentPage(int target, int fontId, int top, int left);
+  void prerenderTextPage(int target, int fontId, int top, int left);
+  void prepareForOverlayClose() override;
   HeapByteBuffer prerenderBw;
   size_t prerenderBwBytes = 0;
   std::optional<PrerenderKey> preparedTextPage;
@@ -165,6 +166,8 @@ class EpubReaderActivity final : public Activity {
   bool idlePrerenderFontsReady = false;
   ReaderUtils::TextPageHistory<PrerenderKey> textHistory;
 #endif
+  // The prepared page is the one an open menu covers, not the next one.
+  bool preparedCoveredPage = false;
 #endif
   // The on-disk settings record also carries the dictionary family. Keeping it
   // out of the long-lived reader object matters on the C3: this activity is

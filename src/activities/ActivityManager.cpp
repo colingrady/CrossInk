@@ -518,6 +518,12 @@ void ActivityManager::renderTaskTrampoline(void* param) {
 void ActivityManager::runIdleRender() {
   if (!currentActivity || enteringActivity || !canUpdateBackdropInPlace()) return;
   HalPowerManager::Lock powerLock;
+  if (!overlayClosePrepared && currentActivity->requiresFreshBackdrop() && !stackActivities.empty() &&
+      !mappedInput.hasPendingActivity()) {
+    overlayClosePrepared = true;
+    stackActivities.back()->prepareForOverlayClose();
+    return;
+  }
   currentActivity->renderIdle();
 }
 
@@ -616,6 +622,15 @@ void ActivityManager::renderTaskLoop() {
       restoredActivityNeedsRender = false;
     }
     TouchRegistry::getInstance().publish();
+    // The overlay is on the display. Use the pause before the next input to get
+    // the screen below it ready.
+    if (lock.ownsLock() && currentActivity) {
+      if (!currentActivity->requiresFreshBackdrop() || stackActivities.empty()) {
+        overlayClosePrepared = false;
+      } else if (!overlayClosePrepared) {
+        notifyRenderTask(IdleRender);
+      }
+    }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
     TaskHandle_t waiter = nullptr;
     taskENTER_CRITICAL(&renderStateMux);
