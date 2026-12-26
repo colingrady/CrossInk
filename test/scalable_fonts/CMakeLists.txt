@@ -120,3 +120,11 @@ if(SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 add_test(NAME scalable_font_lock COMMAND scalable_font_lock_test
   ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/EpdFont/scalableFonts/lexenddeca_regular.ttf)
+
+add_executable(fixed_arena_allocator_test FixedArenaAllocatorTest.cpp)
+target_compile_options(fixed_arena_allocator_test PRIVATE -UNDEBUG)
+if(SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(fixed_arena_allocator_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(fixed_arena_allocator_test PRIVATE -fsanitize=address,undefined)
+endif()
+add_test(NAME fixed_arena_allocator COMMAND fixed_arena_allocator_test)
