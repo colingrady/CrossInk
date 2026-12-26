@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- Show EPUB text at the font size you chose when a book's own styles change the size of its main text, so 10 pt no longer looks like 9 pt. Notes, captions, headings, drop caps and single words keep their size relative to the main text.
 - Keep unrelated authors with similar names separate in the Library, including Cyrillic names (#1055).
 - Give longer translated button labels more room in the Lyra themes (adapted from CrossPoint #4956).
 - Enable charging on BOOX Picco units equipped with the AW32001 charger (#1051, FreeInk SDK #287).
