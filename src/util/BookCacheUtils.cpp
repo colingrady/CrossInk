@@ -15,6 +15,19 @@
 
 #include "sync/BookSyncFile.h"
 
+std::string getBookCachePath(const std::string& path) {
+  if (FsHelpers::hasEpubExtension(path)) {
+    return Epub(path, "/.crosspoint").getCachePath();
+  }
+  if (FsHelpers::hasXtcExtension(path)) {
+    return Xtc(path, "/.crosspoint").getCachePath();
+  }
+  if (FsHelpers::hasTxtExtension(path)) {
+    return Txt(path, "/.crosspoint").getCachePath();
+  }
+  return "";
+}
+
 namespace {
 
 struct PreservedCacheFile {
@@ -81,19 +94,6 @@ constexpr size_t MAX_PRESERVED_CACHE_FILES = std::size(EPUB_USER_STATE_FILES) > 
 constexpr size_t MAX_STATS_FILES_TO_PRESERVE = 8 * 3;
 constexpr char STATS_PREFIX[] = "stats";
 constexpr char STATS_SUFFIX[] = ".bin";
-
-std::string getBookCachePath(const std::string& path) {
-  if (FsHelpers::hasEpubExtension(path)) {
-    return Epub(path, "/.crosspoint").getCachePath();
-  }
-  if (FsHelpers::hasXtcExtension(path)) {
-    return Xtc(path, "/.crosspoint").getCachePath();
-  }
-  if (FsHelpers::hasTxtExtension(path)) {
-    return Txt(path, "/.crosspoint").getCachePath();
-  }
-  return "";
-}
 
 const PreservedCacheFile* preservedFilesForPath(const std::string& path, size_t& count) {
   if (FsHelpers::hasEpubExtension(path)) {

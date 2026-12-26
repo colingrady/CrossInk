@@ -210,6 +210,7 @@ void TxtReaderActivity::onExit() {
 
   if (!flushQueuedProgress()) {
     LOG_ERR("TRS", "Failed to flush debounced reader progress on exit");
+    APP_STATE.sleepPageSaved = false;
   }
   finishOpeningWork();
   if (initialized && indexing && pageOffsets.size() > 1) savePageIndexCache();

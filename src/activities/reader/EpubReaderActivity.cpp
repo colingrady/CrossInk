@@ -3022,6 +3022,7 @@ void EpubReaderActivity::onExit() {
   const bool progressSaved = previewSaved ? *previewSaved : saveReadingProgress();
   if (!progressSaved) {
     LOG_ERR("ERS", "Failed to flush debounced reader progress on exit");
+    APP_STATE.sleepPageSaved = false;
   }
   if (sleepSyncBook && epub) {
     sleepSyncBook->path = epub->getPath();

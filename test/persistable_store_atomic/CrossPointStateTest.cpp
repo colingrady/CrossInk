@@ -166,17 +166,17 @@ TEST_F(CrossPointStateTest, SplashlessReaderWakePersistsRearmAndCrashGuardTogeth
 
 TEST_F(CrossPointStateTest, SavedPageIsUsedForOneWakeOnly) {
   APP_STATE.openEpubPath = "/book.epub";
-  APP_STATE.sleepPageSaved = true;
+  APP_STATE.sleepPagePosition = 0xFEDCBA98u;
   ASSERT_TRUE(APP_STATE.saveToFile());
-  APP_STATE.sleepPageSaved = false;
+  APP_STATE.sleepPagePosition = 0;
   ASSERT_TRUE(APP_STATE.loadFromFile());
-  EXPECT_TRUE(APP_STATE.sleepPageSaved);
+  EXPECT_EQ(APP_STATE.sleepPagePosition, 0xFEDCBA98u);
 
-  APP_STATE.sleepPageSaved = false;  // The wake clears it with the crash guard, before painting.
+  APP_STATE.sleepPagePosition = 0;  // The wake clears it with the crash guard, before painting.
   ASSERT_EQ(APP_STATE.takeReaderResumePath(), "/book.epub");
   EXPECT_EQ(Storage.writeAttempts, 2U);
   ASSERT_TRUE(APP_STATE.loadFromFile());
-  EXPECT_FALSE(APP_STATE.sleepPageSaved);
+  EXPECT_EQ(APP_STATE.sleepPagePosition, 0U);
   EXPECT_EQ(APP_STATE.readerActivityLoadCount, 1);
 }
 

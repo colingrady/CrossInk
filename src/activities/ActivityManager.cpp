@@ -1331,7 +1331,9 @@ bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* r
                                        renderer.getOrientation(), preserveSleepFrame);
   // Keep the page for the next wake before any sleep feedback is drawn over it.
   // Quick Resume leaves the page on screen, so it does not need this copy.
-  if (!request.isCableBoot()) {
+  const std::string sleepBook = getCurrentBookPath();
+  if (SavedPage::ENABLED && !request.isCableBoot()) {
+    APP_STATE.sleepPagePosition = 0;
     APP_STATE.sleepPageSaved = readerPage && !quickResume && canUpdateBackdropInPlace() &&
                                !currentActivity->blocksGlobalInput() && SavedPage::save(renderer);
   }
@@ -1372,6 +1374,11 @@ bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* r
     stackActivities.back()->onExit();
     stackActivities.pop_back();
   }
+  // The reader has saved its position by now. Closing it can also move a finished book.
+  if (SavedPage::ENABLED && APP_STATE.sleepPageSaved && APP_STATE.openEpubPath == sleepBook) {
+    APP_STATE.sleepPagePosition = SavedPage::positionOf(sleepBook);
+  }
+  APP_STATE.sleepPageSaved = false;
   pendingHomeReaderTarget = nullptr;
   afterReturnActivity.reset();
   afterReturnOwner = nullptr;

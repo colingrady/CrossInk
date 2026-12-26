@@ -35,6 +35,7 @@
 #include "SilentRestart.h"
 #include "StatsUploadSmokeTest.h"
 #include "UpstreamFeatureSmokeTest.h"
+#include "util/BookCacheUtils.h"
 #include "util/DictionaryRegistry.h"
 #include "util/FolderBookIterator.h"
 #include "util/ImageDisplayMode.h"
@@ -13220,6 +13221,7 @@ class SimulatorSmokeTest {
           captureStatusBarScreen("custom-before-plugins");
       }
       bool canSnapshotForSleepOverlay() const override { return readerPage; }
+      std::string getCurrentBookPath() const override { return readerPage ? APP_STATE.openEpubPath : ""; }
       void onExit() override {
         frameAtExit = hashBytes(renderer.getFrameBuffer(), renderer.getBufferSize());
         if (readerPage && SETTINGS.sleepScreen == CrossPointSettings::QUICK_RESUME)
@@ -13229,6 +13231,12 @@ class SimulatorSmokeTest {
       }
     };
     SETTINGS.pluginsEnabled = 1;
+    const std::string savedPageBook = "/saved-page-smoke.txt";
+    const std::string savedPageCache = getBookCachePath(savedPageBook);
+    Storage.mkdir("/.crosspoint");
+    Storage.mkdir(savedPageCache.c_str());
+    if (!Storage.writeFile((savedPageCache + "/progress.bin").c_str(), "page 1")) fail("Could not save a position");
+    APP_STATE.openEpubPath = savedPageBook;
     for (const bool readerPage : {false, true}) {
       APP_STATE.lastSleepFromReader = readerPage;
       for (int mode = 0; mode < CrossPointSettings::SLEEP_SCREEN_MODE_COUNT; ++mode) {
@@ -13262,11 +13270,23 @@ class SimulatorSmokeTest {
           fail("Reading Stats must paint after reader saves");
         if (overlay && finalFrame != pageFrame) fail("Page Overlay retained the popup or lost its backdrop");
         // The next wake shows this page first, so it must not include the sleep popup or screen.
-        if (APP_STATE.sleepPageSaved != (readerPage && !quickResume))
+        const auto keptPosition = APP_STATE.sleepPagePosition;
+        if ((keptPosition != 0) != (SavedPage::ENABLED && readerPage && !quickResume))
           fail("Wrong decision to keep the page for waking");
-        if (APP_STATE.sleepPageSaved &&
+        if (keptPosition &&
             (!SavedPage::load(renderer) || hashBytes(renderer.getFrameBuffer(), renderer.getBufferSize()) != pageFrame))
           fail("The page kept for waking differs from the page that was on screen");
+        if (keptPosition) {
+          // A position changed in either save slot must rule the page out, and so must another book.
+          if (SavedPage::positionOf(savedPageBook) != keptPosition) fail("An unchanged position ruled the page out");
+          for (const char* slot : {"/progress.bin", "/progress.bin.bak"}) {
+            Storage.writeFile((savedPageCache + slot).c_str(), "moved");
+            if (SavedPage::positionOf(savedPageBook) == keptPosition) fail("A page from another position was kept");
+            Storage.remove((savedPageCache + slot).c_str());
+            Storage.writeFile((savedPageCache + "/progress.bin").c_str(), "page 1");
+          }
+          if (SavedPage::positionOf("/another-book.txt") == keptPosition) fail("A page from another book was kept");
+        }
       }
     }
 

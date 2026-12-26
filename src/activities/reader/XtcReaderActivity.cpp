@@ -172,6 +172,7 @@ void XtcReaderActivity::onExit() {
 
   if (!flushQueuedProgress()) {
     LOG_ERR("XTR", "Failed to flush debounced reader progress on exit");
+    APP_STATE.sleepPageSaved = false;
   }
   finishOpeningWork();
   pluginEvents.exit(getCurrentBookPath(), getScreenshotInfo().progressPercent);

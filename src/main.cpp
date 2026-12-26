@@ -2133,13 +2133,14 @@ void setup() {
       splashRearmSaveDeferred = SleepWakePolicy::canCombineSplashRearmWithReaderGuard(
           resumeBook(), pending_firmware_boot::pending(), rebootedFromPanic, shouldRestoreSleepFrame, recoverSleepFrame,
           clearWakeGhosting);
-      const bool hasSavedPage = splashRearmSaveDeferred && APP_STATE.sleepPageSaved;
-      APP_STATE.sleepPageSaved = false;
+      const uint32_t savedPagePosition = splashRearmSaveDeferred ? APP_STATE.sleepPagePosition : 0;
+      APP_STATE.sleepPagePosition = 0;
       if (!splashRearmSaveDeferred) APP_STATE.saveToFile();
-      if (hasSavedPage) {
+      if (SavedPage::ENABLED && savedPagePosition) {
         // Save the crash guard before painting, as every other paint here does.
         guardedReaderPath = APP_STATE.takeReaderResumePath();
-        if (SavedPage::load(renderer)) {
+        // The card may have been used elsewhere since. Never show a page from another position.
+        if (SavedPage::positionOf(guardedReaderPath) == savedPagePosition && SavedPage::load(renderer)) {
           showSavedPage();
           // Like Quick Resume, the page is now readable while its book opens.
           quickResumeFrameVisible = true;
