@@ -216,6 +216,8 @@ add_test(NAME SleepChargeOverlayRegression
   COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/test/scripts/test_sleep_charge_overlay.py)
 add_test(NAME DisplaySdkCompatibilityRegression
   COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/test/scripts/test_display_sdk_compatibility.py)
+add_test(NAME MenuOverPageRefreshRegression
+  COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/test/scripts/test_menu_over_page_refresh.py)
 
 add_subdirectory(reading_session_journal)
 add_subdirectory(reading_session_checkpoint)

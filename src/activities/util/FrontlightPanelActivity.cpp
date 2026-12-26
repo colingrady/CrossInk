@@ -795,7 +795,11 @@ void FrontlightPanelActivity::render(RenderLock&&) {
     return;
   }
 #endif
-  renderer.displayBuffer();
+  if (context.activeReaderBook) {
+    renderer.displayMenuOverPage();
+  } else {
+    renderer.displayBuffer();
+  }
 }
 
 #ifdef SIMULATOR
