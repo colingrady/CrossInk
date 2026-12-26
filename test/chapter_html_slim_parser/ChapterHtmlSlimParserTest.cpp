@@ -2152,6 +2152,192 @@ TEST_F(ChapterHtmlSlimParserTest, BodyNormalizationDoesNotAffectEmbeddedStyleOff
   EXPECT_EQ(parser.effectiveInlineFontSize, 0);
 }
 
+TEST_F(ChapterHtmlSlimParserTest, SmallMainTextUsesReaderSizeAndKeepsPublisherProportions) {
+  // font-size: small (0.889) used to draw a 10 pt choice at 9 pt.
+  const auto scale = static_cast<uint16_t>(0.889f * 256.0f + 0.5f);
+  parser.setBodyTextScale(scale);
+  const XML_Char* prose[] = {"style", "font-size: small", nullptr};
+  const XML_Char* note[] = {"style", "font-size: x-small", nullptr};
+  const XML_Char* inlineNote[] = {"style", "font-size: 80%", nullptr};
+  for (uint8_t points = 8; points <= 22; ++points) {
+    renderer.scalableBaseSize = points;
+    ChapterHtmlSlimParser::startElement(&parser, "p", prose);
+    EXPECT_EQ(parser.currentTextBlock->getBlockStyle().fontSize, points);
+    ChapterHtmlSlimParser::endElement(&parser, "p");
+  }
+  renderer.scalableBaseSize = 20;
+  ChapterHtmlSlimParser::startElement(&parser, "p", note);
+  EXPECT_EQ(parser.currentTextBlock->getBlockStyle().fontSize, 17);
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+  ChapterHtmlSlimParser::startElement(&parser, "p", prose);
+  ChapterHtmlSlimParser::startElement(&parser, "span", inlineNote);
+  EXPECT_EQ(parser.effectiveInlineFontSize, 16);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", prose);
+  EXPECT_EQ(parser.effectiveInlineFontSize, 20);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+}
+
+struct BodyTextSizeTest : ChapterHtmlSlimParserTest {
+  const std::string longText = std::string(900, 'x');
+  const std::string shortText = std::string(200, 'y');
+
+  EpubBodyTextSize measure(const std::string& body, const std::string& htmlStyle = "") {
+    HalFile file;
+    file.setContents("<html style='" + htmlStyle + "'><head><title>T</title></head><body>" + body + "</body></html>");
+    XML_Parser xml = XML_ParserCreate(nullptr);
+    uint32_t family = 0;
+    EpubBodyTextSize size;
+    EXPECT_TRUE(ChapterHtmlSlimParser::scanBodyFont(xml, file, cssParser, family, true, nullptr, nullptr, &size));
+    XML_ParserFree(xml);
+    return size;
+  }
+
+  void restart(const uint8_t points, const uint16_t scale) {
+    parser.currentTextBlock = std::make_unique<ParsedText>(false);
+    parser.inlineStyleCount_ = 0;
+    parser.blockStyleCount_ = 1;
+    parser.depth = 0;
+    parser.rootFontScale = 256;
+    parser.effectiveInlineFontSize = 0;
+    blockStyles[0] = {};
+    renderer.scalableBaseSize = points;
+    parser.setBodyTextScale(scale);
+  }
+
+  // The size drawn for text inside these nested elements.
+  int drawn(const std::vector<std::pair<const char*, const char*>>& elements) {
+    for (const auto& [tag, style] : elements) {
+      const XML_Char* attributes[] = {"style", style, nullptr};
+      ChapterHtmlSlimParser::startElement(&parser, tag, attributes);
+    }
+    const int inlineSize = parser.effectiveInlineFontSize;
+    return inlineSize ? inlineSize : parser.currentTextBlock->getBlockStyle().fontSize;
+  }
+};
+
+TEST_F(BodyTextSizeTest, NeedsMostOfTheProse) {
+  cssParser.rulesBySelector_[".prose"] = CssParser::parseInlineStyle("font-size: small");
+  const std::string prose = "<p class='prose'>" + longText + "</p>";
+  const std::string plain = "<p>" + longText + "</p>";
+  const std::string note = "<p style='font-size: x-small'>" + shortText + "</p>";
+  EXPECT_EQ(measure("<h1>" + longText + longText + "</h1>" + prose + note).scales[0], 228);
+  EXPECT_EQ(measure(prose + note).bytes, 1100u);
+  EXPECT_EQ(measure(plain + note).scales[0], 256);
+  EXPECT_EQ(measure(prose + plain).scales[0], 256);  // No size covers more than half.
+  EXPECT_EQ(measure("<blockquote>" + prose + "</blockquote>" + plain).scales[0], 256);
+  EXPECT_EQ(measure("<div class='prose'>" + longText + "</div>").scales[0], 228);
+  EXPECT_EQ(measure("<p><span class='prose'>" + longText + "</span></p>").scales[0], 228);
+  EXPECT_EQ(measure("<h1>Title</h1>").bytes, 0u);
+  // A smaller body rule is already ignored; only what the paragraphs add counts.
+  cssParser.rulesBySelector_["body"] = CssParser::parseInlineStyle("font-size: 90%");
+  EXPECT_EQ(measure(plain).scales[0], 256);
+}
+
+TEST_F(BodyTextSizeTest, SmallerPassagesInANormalBookStaySmaller) {
+  // Some smaller words, some smaller paragraphs, and no size covering half.
+  const std::string words = "<p>" + longText + "<span style='font-size: small'>" + shortText + "</span></p>";
+  const std::string passage = "<p style='font-size: 80%'>" + shortText + "</p>";
+  EXPECT_EQ(measure(words + passage + words).scales[0], 256);
+  std::string mixed;
+  for (const char* size : {"70%", "80%", "90%"}) mixed += "<p style='font-size: " + std::string(size) + "'>x y z</p>";
+  EXPECT_EQ(measure(mixed).scales[0], 256);
+
+  restart(10, 256);
+  EXPECT_EQ(drawn({{"p", ""}}), 10);
+  restart(10, 256);
+  EXPECT_EQ(drawn({{"p", "font-size: 80%"}}), 8);
+  restart(10, 256);
+  EXPECT_EQ(drawn({{"p", ""}, {"span", "font-size: small"}}), 9);
+}
+
+TEST_F(BodyTextSizeTest, EveryUnitGivesTheChosenSize) {
+  for (const char* style : {"font-size: small", "font-size: 85%", "font-size: 0.8em", "font-size: 0.75rem",
+                            "font-size: 13px", "font-size: 10pt"}) {
+    const std::string paragraph = "<p style='" + std::string(style) + "'>" + longText + "</p>";
+    const std::string span = "<p><span style='" + std::string(style) + "'>" + longText + "</span></p>";
+    const auto scale = measure(paragraph).scales[0];
+    EXPECT_LT(scale, 256) << style;
+    EXPECT_EQ(measure(span).scales[0], scale) << style;
+    for (uint8_t points = 8; points <= 22; ++points) {
+      restart(points, scale);
+      EXPECT_EQ(drawn({{"p", style}}), points) << style;
+      restart(points, scale);
+      EXPECT_EQ(drawn({{"p", ""}, {"span", style}}), points) << style;
+    }
+  }
+}
+
+TEST_F(BodyTextSizeTest, SizesOnTransparentWrappersCountOnlyWhereLayoutUsesThem) {
+  const std::string style = "font-size: 85%";
+  const std::string text = "<p>" + longText + "</p>";
+  for (const std::string tag : {"section", "article", "main"}) {
+    EXPECT_EQ(measure("<" + tag + " style='" + style + "'>" + text + "</" + tag + ">").scales[0], 256) << tag;
+    restart(10, 256);
+    EXPECT_EQ(drawn({{tag.c_str(), style.c_str()}, {"p", ""}}), 10) << tag;
+  }
+  const auto scale = measure("<div style='" + style + "'>" + text + "</div>").scales[0];
+  EXPECT_EQ(scale, 218);
+  restart(10, scale);
+  EXPECT_EQ(drawn({{"div", style.c_str()}, {"p", ""}}), 10);
+}
+
+TEST_F(BodyTextSizeTest, RemSizesFollowASmallRootAtEveryReaderSize) {
+  const auto scale = measure("<p style='font-size: 1.4rem'>" + longText + "</p>", "font-size: 62.5%").scales[0];
+  EXPECT_EQ(scale, 224 | EpubBodyTextSize::SMALL_ROOT);
+  // Normal text in the same kind of book was never smaller, but the smallest size
+  // was applied to html first, so every choice below 13 drew at 13.
+  const auto normal = measure("<p style='font-size: 1.6rem'>" + longText + "</p>", "font-size: 62.5%").scales[0];
+  EXPECT_EQ(normal, 256 | EpubBodyTextSize::SMALL_ROOT);
+  for (uint8_t points = 8; points <= 22; ++points) {
+    restart(points, scale);
+    EXPECT_EQ(drawn({{"html", "font-size: 62.5%"}, {"body", ""}, {"p", "font-size: 1.4rem"}}), points);
+    restart(points, normal);
+    EXPECT_EQ(drawn({{"html", "font-size: 62.5%"}, {"body", ""}, {"p", "font-size: 1.6rem"}}), points);
+  }
+}
+
+TEST_F(BodyTextSizeTest, LargerMainTextIsTheBooksChoiceUnlessBodyWasReduced) {
+  const std::string large = "<p style='font-size: 1.2em'>" + longText + "</p>";
+  EXPECT_EQ(measure(large).scales[0], 256);
+
+  // Layout ignores the smaller body size, which left these paragraphs at 160%.
+  cssParser.rulesBySelector_["body"] = CssParser::parseInlineStyle("font-size: 62.5%");
+  const auto scale = measure("<p style='font-size: 1.6em'>" + longText + "</p>").scales[0];
+  EXPECT_NEAR(scale, 410, 1);
+  for (uint8_t points = 8; points <= 22; ++points) {
+    restart(points, scale);
+    EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"p", "font-size: 1.6em"}}), points);
+  }
+  // 62.5% of 1.92em is still 20% larger than normal.
+  restart(10, measure("<p style='font-size: 1.92em'>" + longText + "</p>").scales[0]);
+  EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"p", "font-size: 1.92em"}}), 12);
+}
+
+TEST_F(BodyTextSizeTest, BuiltInFontSizesDoNotRoundSpanTextUp) {
+  renderer.builtinSizesOnly = true;
+  for (const char* style : {"font-size: 0.889em", "font-size: 0.9em", "font-size: 0.8em", "font-size: 75%"}) {
+    const auto scale = measure("<p><span style='" + std::string(style) + "'>" + longText + "</span></p>").scales[0];
+    for (const uint8_t points : {10, 12, 14, 16}) {
+      restart(points, scale);
+      EXPECT_EQ(drawn({{"p", ""}, {"span", style}}), points) << style;
+    }
+  }
+}
+
+TEST_F(BodyTextSizeTest, BalancedModeIsMeasuredWithTheRulesItUses) {
+  cssParser.rulesBySelector_[".prose"] = CssParser::parseInlineStyle("font-size: 85%");
+  auto size = measure("<p class='prose'>" + longText + "</p>");
+  EXPECT_EQ(size.scales[EpubBodyTextSize::lookup(EpubRenderMode::CrossInkDefault)], 218);
+  EXPECT_EQ(size.scales[EpubBodyTextSize::lookup(EpubRenderMode::Balanced)], 218);
+  // Balanced ignores rules that depend on a parent, so its text is already the normal size.
+  cssParser.rulesBySelector_.clear();
+  cssParser.descendantRules_.push_back({".text", "p", CssParser::parseInlineStyle("font-size: 85%"), 257, 0, false});
+  size = measure("<div class='text'><p>" + longText + "</p></div>");
+  EXPECT_EQ(size.scales[EpubBodyTextSize::lookup(EpubRenderMode::CrossInkDefault)], 218);
+  EXPECT_EQ(size.scales[EpubBodyTextSize::lookup(EpubRenderMode::Balanced)], 256);
+}
+
 TEST_F(ChapterHtmlSlimParserTest, RootRelativeSizesAndAbsoluteSizesRespectReaderZoom) {
   renderer.scalableBaseSize = 16;
   const XML_Char* html[] = {"style", "font-size: 125%", nullptr};

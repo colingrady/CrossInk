@@ -254,10 +254,121 @@ bool attributeContainsToken(const char* value, const char* token) {
   return false;
 }
 
+bool isHeaderOrBlock(const char* name) {
+  return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS)) ||
+         strcmp(name, "caption") == 0;
+}
+
 namespace {
+
+// Resolves font-size as a multiple of CSS medium, which maps to the reader's size.
+float publisherFontScale(const CssStyle& css, const char* tag, const float parent, const float root,
+                         bool& normalizedBody) {
+  normalizedBody = false;
+  float scale = parent;
+  if (tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' && tag[2] == '\0') {
+    static constexpr float headingScale[] = {2.0f, 1.5f, 1.17f, 1.0f, 0.83f, 0.67f};
+    scale *= headingScale[tag[1] - '1'];
+  }
+  if (!css.hasFontSize()) return std::isfinite(scale) ? scale : parent;
+  const auto& size = css.fontSize;
+  float medium = 1.0f;
+  switch (size.unit) {
+    case CssUnit::Em:
+      scale = parent * size.value();
+      break;
+    case CssUnit::Rem:
+      scale = root * size.value();
+      break;
+    case CssUnit::Percent:
+      medium = 100.0f;
+      scale = parent * size.value() / medium;
+      break;
+    // Reader zoom: CSS medium (16px/12pt) maps to the user's body size.
+    case CssUnit::Points:
+      medium = 12.0f;
+      scale = size.value() / medium;
+      break;
+    case CssUnit::Pixels:
+      medium = 16.0f;
+      scale = size.value() / medium;
+      break;
+  }
+  if (!std::isfinite(scale)) return parent;
+  // Keep a publisher's smaller body declaration from reducing the reader's
+  // selected size. Resolve the cascade and units first; leave html/rem roots,
+  // descendants, and explicit body sizes >= 100%/1em/medium alone.
+  if (strcmp(tag, "body") == 0 && scale < 1.0f && size.value() < medium) {
+    normalizedBody = true;
+    return 1.0f;
+  }
+  return scale;
+}
 
 // A prefix scan identifies paragraph-defined body fonts before any pages are laid out.
 constexpr size_t BODY_FONT_SCAN_BYTES = 64 * 1024;
+
+// Tallies prose by the size layout would give it with one kind of CSS lookup.
+class BodySizeTally {
+  static constexpr size_t MAX_DEPTH = 16;
+  static constexpr size_t MAX_SIZES = 12;  // Rarer sizes still count toward the total
+  struct Frame {
+    float block = 1.0f;  // Inherited by nested blocks
+    float text = 1.0f;   // Used by text directly inside
+  };
+  struct Usage {
+    uint16_t scale = 0;
+    uint32_t bytes = 0;
+  };
+  std::array<Frame, MAX_DEPTH> frames{};
+  std::array<Usage, MAX_SIZES> usage{};
+  uint32_t total = 0;
+  float root = 1.0f;
+  float ignoredShrink = 1.0f;  // A smaller body size that layout leaves out
+
+ public:
+  void open(const size_t index, const char* tag, const CssStyle& css) {
+    auto& frame = frames[index];
+    frame = index == 0 ? Frame{} : frames[index - 1];
+    // Like layout, drop a size set on an inline or transparent element, such as
+    // section, when a block opens inside it.
+    const bool isRoot = strcmp(tag, "html") == 0;
+    const bool block = isRoot || strcmp(tag, "body") == 0 || isHeaderOrBlock(tag) ||
+                       (strcmp(tag, "span") == 0 && css.hasDisplay() && css.display == CssDisplay::Block);
+    bool normalizedBody;
+    const float parent = block ? frame.block : frame.text;
+    frame.text = std::clamp(publisherFontScale(css, tag, parent, root, normalizedBody), 0.1f, 8.0f);
+    if (normalizedBody) ignoredShrink = publisherFontScale(css, "", parent, root, normalizedBody);
+    if (block) frame.block = frame.text;
+    if (isRoot) root = frame.text;
+  }
+
+  void add(const size_t index, const uint32_t bytes) {
+    total += bytes;
+    const auto scale = static_cast<uint16_t>(frames[index].text * 256.0f + 0.5f);
+    for (auto& size : usage) {
+      if (size.bytes == 0 || size.scale == scale) {
+        size.scale = scale;
+        size.bytes += bytes;
+        return;
+      }
+    }
+  }
+
+  // Only a size covering more than half the prose is the book's text size.
+  uint16_t scale() const {
+    float main = 1.0f;
+    for (const auto& size : usage) {
+      if (size.bytes > total / 2) main = size.scale / 256.0f;
+    }
+    // Main text the book itself makes larger stays larger. Count the ignored body
+    // size: 62.5% on body and 1.6em on paragraphs is normal text, not large text.
+    main /= std::max(1.0f, main * ignoredShrink);
+    const auto scale = static_cast<uint16_t>(main * 256.0f + 0.5f);
+    return root < 1.0f ? scale | EpubBodyTextSize::SMALL_ROOT : scale;
+  }
+  uint32_t bytes() const { return total; }
+};
 
 class BodyFontProbe {
   static constexpr size_t MAX_DEPTH = 16;
@@ -276,10 +387,12 @@ class BodyFontProbe {
   };
   const CssParser& css;
   const bool useTextFamily;
+  const bool measureSizes;
   CssStyle resolvedStyle;
   std::vector<CssAncestorEntry> ancestors;
   std::array<Frame, MAX_DEPTH> frames{};
   std::array<Usage, MAX_FAMILIES> usage{};
+  std::array<BodySizeTally, EpubBodyTextSize::LOOKUPS> sizes{};
   size_t depth = 0;
   uint32_t rootFamily = 0;
 
@@ -303,6 +416,12 @@ class BodyFontProbe {
     self.ancestors.push_back({static_cast<int>(index), std::string(name), std::string(classes.substr(0, 255)),
                               std::string(id.substr(0, 255))});
     if (!inlineStyle.empty()) style.applyOver(CssParser::parseInlineStyle(inlineStyle));
+    if (self.measureSizes) {
+      self.sizes[0].open(index, name, style);
+      auto simple = self.css.resolveStyle(name, classes);
+      if (!inlineStyle.empty()) simple.applyOver(CssParser::parseInlineStyle(inlineStyle));
+      self.sizes[1].open(index, name, simple);
+    }
     auto& frame = self.frames[index];
     frame = index == 0 ? Frame{} : self.frames[index - 1];
     if (style.defined.fontFamily) frame.family = style.fontFamily;
@@ -339,6 +458,8 @@ class BodyFontProbe {
       if (!isWhitespace(text[i])) ++bytes;
     }
     if (bytes == 0) return;
+    if (self.measureSizes)
+      for (auto& tally : self.sizes) tally.add(self.depth - 1, bytes);
     const uint32_t family = self.useTextFamily ? frame.family : frame.paragraphFamily;
     for (auto& candidate : self.usage) {
       if (candidate.bytes == 0 || candidate.family == family) {
@@ -354,8 +475,8 @@ class BodyFontProbe {
   }
 
  public:
-  explicit BodyFontProbe(const CssParser& css, const bool useTextFamily = false)
-      : css(css), useTextFamily(useTextFamily) {
+  explicit BodyFontProbe(const CssParser& css, const bool useTextFamily = false, const bool measureSizes = false)
+      : css(css), useTextFamily(useTextFamily), measureSizes(measureSizes) {
     ancestors.reserve(MAX_DEPTH);
   }
 
@@ -372,14 +493,11 @@ class BodyFontProbe {
         std::max_element(usage.begin(), usage.end(), [](const Usage& a, const Usage& b) { return a.bytes < b.bytes; });
     return best->bytes ? best->family : (preferParagraph ? 0 : rootFamily);
   }
+
+  EpubBodyTextSize textSize() const { return {{sizes[0].scale(), sizes[1].scale()}, sizes[0].bytes()}; }
 };
 
 }  // namespace
-
-bool isHeaderOrBlock(const char* name) {
-  return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS)) ||
-         strcmp(name, "caption") == 0;
-}
 
 bool isTableStructuralTag(const char* name) {
   return strcmp(name, "table") == 0 || strcmp(name, "tr") == 0 || strcmp(name, "td") == 0 || strcmp(name, "th") == 0;
@@ -418,10 +536,15 @@ void ChapterHtmlSlimParser::applyDirectionToEntry(StyleStackEntry& entry, const 
 
 void ChapterHtmlSlimParser::applyInlineFontSize(StyleStackEntry& entry, const CssStyle& css, const char* tag) {
   if (!embeddedStyle || isLightMode() || tableDepth || isHeaderOrBlock(tag) || !css.hasFontSize()) return;
-  const auto base = renderer.getFontPointSize(fontId);
-  if (!base) return;
-  const float parent =
-      effectiveInlineFontSize ? effectiveInlineFontSize : renderer.getFontPointSize(currentTextFontId());
+  const float base = renderer.getFontPointSize(fontId) * bodyTextZoom;
+  if (base <= 0) return;
+  float parent = effectiveInlineFontSize ? effectiveInlineFontSize : renderer.getFontPointSize(currentTextFontId());
+  // Do not build on a size already rounded to an available font: with few sizes
+  // installed, text styled on a span would land one size too large.
+  if (exactFontSizes) {
+    const float block = currentTextBlock ? currentTextBlock->getBlockStyle().fontScale / 256.0f : 1.0f;
+    parent = effectiveInlineFontPoints > 0 ? effectiveInlineFontPoints : base * block;
+  }
   float size = css.fontSize.value();
   switch (css.fontSize.unit) {
     case CssUnit::Em:
@@ -444,6 +567,7 @@ void ChapterHtmlSlimParser::applyInlineFontSize(StyleStackEntry& entry, const Cs
   const auto points = static_cast<uint8_t>(
       std::clamp(size + 0.5f, float(ScalableContentMinPointSize), float(ScalableContentMaxPointSize)));
   entry.fontSize = renderer.getFontPointSize(renderer.getFontIdForSize(fontId, points));
+  entry.fontPoints = size;
 }
 
 void ChapterHtmlSlimParser::applyInheritedTextStyle(StyleStackEntry& entry, const CssStyle& css) {
@@ -536,6 +660,7 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
   effectiveTextTransform = currentCssStyle.hasTextTransform() ? currentCssStyle.textTransform : CssTextTransform::None;
   uint32_t family = currentCssStyle.defined.fontFamily ? currentCssStyle.fontFamily : 0;
   effectiveInlineFontSize = 0;
+  effectiveInlineFontPoints = 0;
   effectivePreserveWhitespace = currentCssStyle.hasWhiteSpace() && currentCssStyle.preserveWhitespace;
 
   // Apply inline style stack in order
@@ -574,8 +699,10 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
       effectiveSub = entry.sub;
       if (entry.sub) effectiveSup = false;
     }
-    if (entry.fontSize && (blockStyleCount_ == 0 || entry.depth > blockStyleDepths_[blockStyleCount_ - 1]))
+    if (entry.fontSize && (blockStyleCount_ == 0 || entry.depth > blockStyleDepths_[blockStyleCount_ - 1])) {
       effectiveInlineFontSize = entry.fontSize;
+      effectiveInlineFontPoints = entry.fontPoints;
+    }
     if (entry.hasWhiteSpace) effectivePreserveWhitespace = entry.preserveWhitespace;
     if (entry.textTransform != CssTextTransform::Unset) effectiveTextTransform = entry.textTransform;
     if (entry.hasSmallCaps) {
@@ -1587,53 +1714,16 @@ int ChapterHtmlSlimParser::currentTextFontId() const {
 }
 
 bool ChapterHtmlSlimParser::applyBlockFontSize(const CssStyle& cssStyle, const char* tag, BlockStyle& style) {
-  const uint8_t base = renderer.getFontPointSize(fontId);
-  if (!base || isLightMode() || tableDepth > 0) return false;
+  const float base = renderer.getFontPointSize(fontId) * bodyTextZoom;
+  if (base <= 0 || isLightMode() || tableDepth > 0) return false;
   const float parent = blockStyleBuf_[blockStyleCount_ - 1].fontScale / 256.0f;
-  float scale = parent;
-  if (tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' && tag[2] == '\0') {
-    static constexpr float headingScale[] = {2.0f, 1.5f, 1.17f, 1.0f, 0.83f, 0.67f};
-    scale *= headingScale[tag[1] - '1'];
-  }
-  if (embeddedStyle && cssStyle.hasFontSize()) {
-    const auto& size = cssStyle.fontSize;
-    switch (size.unit) {
-      case CssUnit::Em:
-        scale = parent * size.value();
-        break;
-      case CssUnit::Rem:
-        scale = rootFontScale / 256.0f * size.value();
-        break;
-      case CssUnit::Percent:
-        scale = parent * size.value() / 100.0f;
-        break;
-      // Reader zoom: CSS medium (16px/12pt) maps to the user's body size.
-      case CssUnit::Points:
-        scale = size.value() / 12.0f;
-        break;
-      case CssUnit::Pixels:
-        scale = size.value() / 16.0f;
-        break;
-    }
-  }
-  if (!std::isfinite(scale)) scale = parent;
-  // Keep a publisher's smaller body declaration from reducing the reader's
-  // selected size. Resolve the cascade and units first; leave html/rem roots,
-  // descendants, and explicit body sizes >= 100%/1em/medium alone.
   bool normalizedBody = false;
-  if (embeddedStyle && strcmp(tag, "body") == 0 && cssStyle.hasFontSize() && scale < 1.0f) {
-    const auto& size = cssStyle.fontSize;
-    const float medium = size.unit == CssUnit::Percent  ? 100.0f
-                         : size.unit == CssUnit::Points ? 12.0f
-                         : size.unit == CssUnit::Pixels ? 16.0f
-                                                        : 1.0f;
-    if (size.value() < medium) {
-      scale = 1.0f;
-      normalizedBody = true;
-    }
-  }
+  float scale =
+      publisherFontScale(embeddedStyle ? cssStyle : CssStyle{}, tag, parent, rootFontScale / 256.0f, normalizedBody);
+  const float inherited = std::clamp(scale, 0.1f, 8.0f);
   scale = std::clamp(scale, float(ScalableContentMinPointSize) / base, float(ScalableContentMaxPointSize) / base);
-  style.fontScale = static_cast<uint16_t>(scale * 256.0f + 0.5f);
+  // Limits are for drawn text. A small html size used only as a rem unit must not grow.
+  style.fontScale = static_cast<uint16_t>((exactFontSizes ? inherited : scale) * 256.0f + 0.5f);
   style.fontSize = static_cast<uint8_t>(base * scale + 0.5f);
   // If a recovery font lacks the requested size, layout and drawing must agree.
   style.fontSize = renderer.getFontPointSize(renderer.getFontIdForSize(fontId, style.fontSize));
@@ -4347,7 +4437,10 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->applyInlineFontSize(entry, cssStyle, name);
       // Body is transparent to the block stack. Direct text and inline children
       // must use the resolved size too, not multiply the original shrink again.
-      if (normalizedBodyFont) entry.fontSize = fontStyle.fontSize;
+      if (normalizedBodyFont) {
+        entry.fontSize = fontStyle.fontSize;
+        entry.fontPoints = self->renderer.getFontPointSize(self->fontId) * self->bodyTextZoom;
+      }
       applyInheritedTextStyle(entry, cssStyle);
       applyVerticalAlignToEntry(entry, cssStyle);
       if (self->inlineStyleCount_ < MAX_INLINE_STYLE_DEPTH) {
@@ -5359,9 +5452,10 @@ void ChapterHtmlSlimParser::releaseInputFile() {
 }
 
 bool ChapterHtmlSlimParser::scanBodyFont(XML_Parser parser, FsFile& file, const CssParser& css, uint32_t& family,
-                                         const bool preferParagraph, bool* lowMemory, bool* readError) {
+                                         const bool preferParagraph, bool* lowMemory, bool* readError,
+                                         EpubBodyTextSize* const textSize) {
   // The bounded ancestor/usage tables exceed the task's small stack budget.
-  auto probe = makeUniqueNoThrow<BodyFontProbe>(css, preferParagraph);
+  auto probe = makeUniqueNoThrow<BodyFontProbe>(css, preferParagraph, textSize != nullptr);
   if (!probe) {
     LOG_ERR("EHP", "OOM: body font probe");
     if (lowMemory) *lowMemory = true;
@@ -5402,6 +5496,7 @@ bool ChapterHtmlSlimParser::scanBodyFont(XML_Parser parser, FsFile& file, const 
     delay(1);
   }
   family = probe->family(preferParagraph);
+  if (textSize) *textSize = probe->textSize();
   LOG_DBG("EHP", "Body font %08x from %u bytes (probe %u bytes)", static_cast<unsigned>(family),
           static_cast<unsigned>(consumed), static_cast<unsigned>(sizeof(BodyFontProbe)));
   return true;
@@ -5424,20 +5519,30 @@ bool ChapterHtmlSlimParser::detectBodyFont() {
   return true;
 }
 
-uint32_t ChapterHtmlSlimParser::publisherBodyFontFamily(const std::string& path, const CssParser& css) {
+bool ChapterHtmlSlimParser::scanBodyFile(const std::string& path, const CssParser& css, uint32_t& family,
+                                         EpubBodyTextSize* const textSize) {
   FsFile file;
-  if (!Storage.openFileForRead("EHP", path, file)) return 0;
+  if (!Storage.openFileForRead("EHP", path, file)) return false;
   XML_Parser parser = XML_ParserCreate(nullptr);
   if (!parser) {
     LOG_ERR("EHP", "OOM: body font metadata parser");
     file.close();
-    return 0;
+    return false;
   }
-  uint32_t family = 0;
-  const bool ok = scanBodyFont(parser, file, css, family, true);
+  const bool ok = scanBodyFont(parser, file, css, family, true, nullptr, nullptr, textSize);
   destroyXmlParser(parser);
   file.close();
-  return ok ? family : 0;
+  return ok;
+}
+
+uint32_t ChapterHtmlSlimParser::publisherBodyFontFamily(const std::string& path, const CssParser& css) {
+  uint32_t family = 0;
+  return scanBodyFile(path, css, family) ? family : 0;
+}
+
+bool ChapterHtmlSlimParser::measureBodyText(const std::string& path, const CssParser& css, EpubBodyTextSize& textSize) {
+  uint32_t family = 0;
+  return scanBodyFile(path, css, family, &textSize) && !css.hasCacheLookupFailure();
 }
 
 bool ChapterHtmlSlimParser::beginParse() {

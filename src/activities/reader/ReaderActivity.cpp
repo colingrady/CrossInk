@@ -73,6 +73,9 @@ ReaderActivity::EpubOpenResult ReaderActivity::loadEpub(const std::string& path)
   GfxRenderer::FrameBufferLoan loan(renderer);
   const bool loaded =
       epub->load(true, !EpubReaderActivity::needsBookCss(result.readerSettings), Epub::XLocationLoadMode::Reader);
+  // Unpacks chapters the first time, so do it while the memory is still on loan.
+  if (loaded && result.readerSettings.readerSettings.embeddedStyle && !result.readerSettings.hasSafeModeOverride)
+    epub->ensureBodyTextScale();
   loan.end();
   // A normal metadata hit may already be close to the first page. Reserve
   // late feedback for slow opens, leaving a rebuild free to show Indexing.

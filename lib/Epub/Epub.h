@@ -14,6 +14,7 @@
 
 #include "../GfxRenderer/ImageToneProfile.h"
 #include "Epub/BookMetadataCache.h"
+#include "Epub/EpubBodyTextSize.h"
 #include "Epub/EpubCancellation.h"
 #include "Epub/css/CssParser.h"
 #include "Epub/image/PxcV2.h"
@@ -130,6 +131,9 @@ class Epub {
   mutable ZipDirectoryCache zipDirectoryCache;
   OpenFailure lastLoadFailure = OpenFailure::None;
   bool sourceSpineMapDeclared = false;
+  bool bodyTextMeasured_ = false;
+  std::array<uint16_t, EpubBodyTextSize::LOOKUPS> bodyTextScales_{256, 256};
+  bool measureBodyText(int spineIndex, EpubBodyTextSize& size) const;
   enum class CssParseStatus : uint8_t {
     Failed,
     Partial,
@@ -307,6 +311,12 @@ class Epub {
   // Load or build the CSS rule cache on demand when the reader enables
   // publisher styles after opening a book with CSS loading skipped.
   bool ensureCssCache();
+  // Finds the size most of the book's prose is styled at, once per book. Call before
+  // layout; until then, and when it cannot be measured, bodyTextScale() is 256.
+  void ensureBodyTextScale();
+  uint16_t bodyTextScale(const EpubRenderMode mode) const {
+    return mode == EpubRenderMode::Light ? 256 : bodyTextScales_[EpubBodyTextSize::lookup(mode)];
+  }
   int resolveHrefToSpineIndex(const std::string& href, int sourceSpineIndex) const;
 
  private:

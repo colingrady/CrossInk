@@ -782,6 +782,27 @@ TEST_F(SectionPersistenceTest, RenderSettingMismatchPreservesCacheForMatchingRet
   EXPECT_NE(reopened.loadPage(0), nullptr);
 }
 
+TEST_F(SectionPersistenceTest, BookTextSizeAppliesToLayoutAndIdentityTogether) {
+  storeText("/cache/content/0/0.html", "<html><body>text size test</body></html>");
+  struct Case {
+    bool embeddedStyle;
+    EpubRenderMode mode;
+    float zoom;
+  };
+  for (const auto& [embeddedStyle, mode, zoom] :
+       {Case{true, EpubRenderMode::CrossInkDefault, 256.0f / 228}, Case{true, EpubRenderMode::Balanced, 256.0f / 192},
+        Case{true, EpubRenderMode::Light, 1.0f}, Case{false, EpubRenderMode::CrossInkDefault, 1.0f}}) {
+    SectionHarness harness(mode);
+    harness.spec.embeddedStyle = embeddedStyle;
+    harness.spec.renderMode = mode;
+    const auto plain = Section::completedLayoutIdentity(harness.epub, harness.spec);
+    harness.epub.bodyTextScales_ = {228, 192};
+    EXPECT_EQ(Section::completedLayoutIdentity(harness.epub, harness.spec) != plain, zoom > 1.0f);
+    ASSERT_TRUE(harness.section.startBuild(harness.spec));
+    EXPECT_FLOAT_EQ(harness.section.build_->parser->bodyTextZoom, zoom);
+  }
+}
+
 TEST_F(SectionPersistenceTest, TransientPageReadFailureCanRetryTheSameCache) {
   SectionHarness harness;
   createPriorCache(harness);

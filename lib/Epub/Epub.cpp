@@ -36,6 +36,7 @@
 #include "Epub/image/OptimizerIndex.h"
 #include "Epub/image/PxcHeaderSink.h"
 #include "Epub/parsers/AdobeFontObfuscation.h"
+#include "Epub/parsers/ChapterHtmlSlimParser.h"
 #include "Epub/parsers/ContainerParser.h"
 #include "Epub/parsers/ContentOpfParser.h"
 #include "Epub/parsers/TocNavParser.h"
@@ -1482,6 +1483,131 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, const XLoc
 
   lastLoadFailure = OpenFailure::None;
   return true;
+}
+
+bool Epub::measureBodyText(const int spineIndex, EpubBodyTextSize& size) const {
+  // The start of a chapter is enough, and avoids unpacking a long one twice.
+  class PrefixFile final : public Print {
+   public:
+    explicit PrefixFile(FsFile& file) : file(file) {}
+    size_t write(const uint8_t byte) override { return write(&byte, 1); }
+    size_t write(const uint8_t* bytes, const size_t length) override {
+      const size_t wanted = std::min(length, remaining);
+      const size_t written = file.write(bytes, wanted);
+      remaining -= written;
+      failed = failed || written != wanted;
+      return written;
+    }
+    bool failed = false;
+
+   private:
+    FsFile& file;
+    size_t remaining = 24 * 1024;
+  };
+
+  const auto href = getSpineItem(spineIndex).href;
+  const auto path = cachePath + "/.body_text.html";
+  FsFile file;
+  if (href.empty() || !Storage.openFileForWrite("EBP", path, file)) return false;
+  PrefixFile output(file);
+  const bool streamed = readItemContentsToStream(href, output, 1024, StreamEarlyStop::Immediate);
+  bool ok = file.close() && streamed && !output.failed;
+  if (ok) {
+    const auto css = loadChapterCss(path, href, CssParser::CacheLoadMode::PrioritizeLayoutHeap);
+    ok = css && ChapterHtmlSlimParser::measureBodyText(path, *css, size);
+  }
+  Storage.remove(path.c_str());
+  return ok;
+}
+
+void Epub::ensureBodyTextScale() {
+  // One attempt per open, so the size cannot change halfway through a session.
+  if (bodyTextMeasured_) return;
+  bodyTextMeasured_ = true;
+
+  struct Record {
+    CssCacheSource::Identity source{};
+    std::array<uint16_t, EpubBodyTextSize::LOOKUPS> scales{};
+  } record;
+  static_assert(sizeof(Record) == 7 * sizeof(uint32_t));
+  constexpr uint32_t recordMagic = 0x42545301;  // "BTS", version 1
+  const auto validScale = [](const uint16_t scale) {
+    return EpubBodyTextSize::size(scale) > 0 && EpubBodyTextSize::size(scale) <= 8 * 256;
+  };
+  const auto recordPath = cachePath + "/body_text.bin";
+  CssCacheSource::Identity source{};
+  const bool sourceKnown =
+      CssCacheSource::read(filepath, CssParser::CSS_CACHE_VERSION, CssParser::maxSourceBytes(), source);
+  source[0] = recordMagic;
+  FsFile file;
+  if (sourceKnown && Storage.exists(recordPath.c_str()) && Storage.openFileForRead("EBP", recordPath, file)) {
+    const bool valid = file.size() == sizeof(record) && file.read(&record, sizeof(record)) == sizeof(record);
+    file.close();
+    if (valid && record.source == source && std::all_of(record.scales.begin(), record.scales.end(), validScale)) {
+      bodyTextScales_ = record.scales;
+      return;
+    }
+  }
+
+  const int spineCount = getSpineItemsCount();
+  const size_t bookSize = getBookSize();
+  if (spineCount <= 0 || bookSize == 0) return;
+
+  // Sample the middle of the book, away from front matter and notes. A normal size
+  // there settles it; any other must be confirmed by another chapter.
+  const uint32_t started = millis();
+  constexpr uint32_t minProseBytes = 1000;
+  std::array<int, 3> chapters{-1, -1, -1};
+  std::array<EpubBodyTextSize, 3> samples{};
+  std::array<uint16_t, EpubBodyTextSize::LOOKUPS> found{};
+  size_t sampleCount = 0;
+  bool complete = true;
+  const auto settled = [&found] { return std::find(found.begin(), found.end(), 0) == found.end(); };
+  for (size_t position = 0; position < chapters.size() && !settled(); ++position) {
+    constexpr uint8_t quarters[] = {2, 1, 3};
+    const size_t target = bookSize / 4 * quarters[position];
+    int low = 0, high = spineCount - 1;
+    while (low < high) {
+      const int middle = low + (high - low) / 2;
+      if (getCumulativeSpineItemSize(middle) > target)
+        high = middle;
+      else
+        low = middle + 1;
+    }
+    if (std::find(chapters.begin(), chapters.end(), low) != chapters.end()) continue;
+    chapters[position] = low;
+    auto& size = samples[sampleCount];
+    size = {};
+    if (!measureBodyText(low, size)) {
+      LOG_ERR("EBP", "Could not measure the book's text size in spine item %d", low);
+      complete = false;
+      continue;
+    }
+    if (size.bytes < minProseBytes) continue;
+    for (size_t lookup = 0; lookup < found.size(); ++lookup) {
+      const auto scale = size.scales[lookup];
+      bool agreed = sampleCount == 0 && scale == 256;
+      for (size_t i = 0; i < sampleCount; ++i) agreed = agreed || samples[i].scales[lookup] == scale;
+      if (agreed && !found[lookup]) found[lookup] = scale;
+    }
+    ++sampleCount;
+  }
+  // Without agreement, a chapter that could not be read may still settle it next time.
+  if (!settled() && !complete) return;
+  for (size_t lookup = 0; lookup < found.size(); ++lookup) {
+    // A short book may have only one chapter with enough prose to judge.
+    if (!found[lookup]) found[lookup] = sampleCount == 1 ? samples[0].scales[lookup] : 256;
+  }
+  bodyTextScales_ = found;
+  LOG_DBG("EBP", "Book text size: %04x, Balanced %04x (%lu ms)", static_cast<unsigned>(found[0]),
+          static_cast<unsigned>(found[1]), static_cast<unsigned long>(millis() - started));
+
+  if (!sourceKnown) return;
+  record.source = source;
+  record.scales = found;
+  if (!Storage.openFileForWrite("EBP", recordPath, file)) return;
+  const bool written = file.write(&record, sizeof(record)) == sizeof(record) && file.sync();
+  if (!file.close() || !written) Storage.remove(recordPath.c_str());
 }
 
 bool Epub::ensureCssCache() {

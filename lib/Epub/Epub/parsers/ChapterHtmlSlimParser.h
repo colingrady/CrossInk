@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Epub/EpubBodyTextSize.h"
 #include "Epub/EpubRenderMode.h"
 #include "Epub/FootnoteEntry.h"
 #include "Epub/Page.h"
@@ -100,6 +101,8 @@ class ChapterHtmlSlimParser {
   bool currentPageVisibleOffsetSet = false;
   int fontId;
   uint16_t rootFontScale = 256;
+  float bodyTextZoom = 1.0f;    // Makes the book's main text match the reader's size.
+  bool exactFontSizes = false;  // Resolve nested sizes before rounding; other books keep their layout.
   std::array<int, MAX_BLOCK_STYLE_DEPTH> blockStyleDepths_{};
   std::array<uint16_t, MAX_BLOCK_STYLE_DEPTH> imageContainerWidths_{};
   BlockStyle pushBlockStyle(const BlockStyle& own, const CssStyle& css, float emSize);
@@ -126,7 +129,10 @@ class ChapterHtmlSlimParser {
   uint32_t bodyFontFamily = 0;
   bool detectBodyFont();
   static bool scanBodyFont(XML_Parser parser, FsFile& file, const CssParser& css, uint32_t& family,
-                           bool preferParagraph, bool* lowMemoryAbort = nullptr, bool* inputReadError = nullptr);
+                           bool preferParagraph, bool* lowMemoryAbort = nullptr, bool* inputReadError = nullptr,
+                           EpubBodyTextSize* textSize = nullptr);
+  static bool scanBodyFile(const std::string& path, const CssParser& css, uint32_t& family,
+                           EpubBodyTextSize* textSize = nullptr);
   uint8_t imageRendering;
   std::string contentBase;
   std::string imageBasePath;
@@ -199,6 +205,7 @@ class ChapterHtmlSlimParser {
     bool hasSmallCaps = false, smallCaps = false;
     bool hasWhiteSpace = false, preserveWhitespace = false;
     uint8_t fontSize = 0;
+    float fontPoints = 0;  // The size before it is matched to an available font.
     bool hasFontFamily = false;
     uint32_t fontFamily = 0;
   };
@@ -229,6 +236,7 @@ class ChapterHtmlSlimParser {
   bool effectivePreserveWhitespace = false;
   bool afterPreservedBreak = false;
   uint8_t effectiveInlineFontSize = 0;
+  float effectiveInlineFontPoints = 0;
   void applyInlineFontSize(StyleStackEntry& entry, const CssStyle& css, const char* tag);
 
   struct BoxScope {
@@ -507,6 +515,13 @@ class ChapterHtmlSlimParser {
   uint32_t getReferenceTextLength() const { return referenceTextOffset; }
   bool parseAndBuildPages();
   static uint32_t publisherBodyFontFamily(const std::string& path, const CssParser& css);
+  // Measures the size most of a chapter's prose is styled at. False means it could not be read.
+  static bool measureBodyText(const std::string& path, const CssParser& css, EpubBodyTextSize& textSize);
+  void setBodyTextScale(const uint16_t scale) {
+    const auto size = EpubBodyTextSize::size(scale);
+    bodyTextZoom = size ? 256.0f / size : 1.0f;
+    exactFontSizes = scale != 256;
+  }
   void setReflowBreak(uint16_t paragraph) { reflowBreakParagraph = paragraph; }
   int reflowPage() const { return reflowFirstPage; }
   uint16_t reflowBreak() const { return reflowBreakParagraph; }
