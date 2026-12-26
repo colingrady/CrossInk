@@ -25,7 +25,7 @@ const std::string& Epub::getLanguage() const {
 bool Epub::ensureOptimizerImageIndex() { return true; }
 bool Epub::ensureCssCache() { return true; }
 std::unique_ptr<CssParser> Epub::loadChapterCss(const std::string&, const std::string&, CssParser::CacheLoadMode,
-                                                size_t, ExtendChapterCssInput, void*, ReusableChapterCss*) const {
+                                                size_t, ExtendChapterCssInput, void*) const {
   return std::make_unique<CssParser>("");
 }
 std::string testSpineHref;

@@ -5465,10 +5465,9 @@ void ChapterHtmlSlimParser::releaseInputFile() {
 }
 
 bool ChapterHtmlSlimParser::scanBodyFont(XML_Parser parser, FsFile& file, const CssParser& css, uint32_t& family,
-                                         const bool preferParagraph, bool* lowMemory, bool* readError,
-                                         EpubBodyTextSize* const textSize) {
+                                         const bool preferParagraph, bool* lowMemory, bool* readError) {
   // The bounded ancestor/usage tables exceed the task's small stack budget.
-  auto probe = makeUniqueNoThrow<BodyFontProbe>(css, preferParagraph, textSize != nullptr);
+  auto probe = makeUniqueNoThrow<BodyFontProbe>(css, preferParagraph, false);
   if (!probe) {
     LOG_ERR("EHP", "OOM: body font probe");
     if (lowMemory) *lowMemory = true;
@@ -5509,7 +5508,6 @@ bool ChapterHtmlSlimParser::scanBodyFont(XML_Parser parser, FsFile& file, const 
     delay(1);
   }
   family = probe->family(preferParagraph);
-  if (textSize) *textSize = probe->textSize();
   LOG_DBG("EHP", "Body font %08x from %u bytes (probe %u bytes)", static_cast<unsigned>(family),
           static_cast<unsigned>(consumed), static_cast<unsigned>(sizeof(BodyFontProbe)));
   return true;
@@ -5532,30 +5530,38 @@ bool ChapterHtmlSlimParser::detectBodyFont() {
   return true;
 }
 
-bool ChapterHtmlSlimParser::scanBodyFile(const std::string& path, const CssParser& css, uint32_t& family,
-                                         EpubBodyTextSize* const textSize) {
+uint32_t ChapterHtmlSlimParser::publisherBodyFontFamily(const std::string& path, const CssParser& css) {
   FsFile file;
-  if (!Storage.openFileForRead("EHP", path, file)) return false;
+  if (!Storage.openFileForRead("EHP", path, file)) return 0;
   XML_Parser parser = XML_ParserCreate(nullptr);
   if (!parser) {
     LOG_ERR("EHP", "OOM: body font metadata parser");
     file.close();
-    return false;
+    return 0;
   }
-  const bool ok = scanBodyFont(parser, file, css, family, true, nullptr, nullptr, textSize);
+  uint32_t family = 0;
+  const bool ok = scanBodyFont(parser, file, css, family, true);
   destroyXmlParser(parser);
   file.close();
-  return ok;
+  return ok ? family : 0;
 }
 
-uint32_t ChapterHtmlSlimParser::publisherBodyFontFamily(const std::string& path, const CssParser& css) {
-  uint32_t family = 0;
-  return scanBodyFile(path, css, family) ? family : 0;
-}
-
-bool ChapterHtmlSlimParser::measureBodyText(const std::string& path, const CssParser& css, EpubBodyTextSize& textSize) {
-  uint32_t family = 0;
-  return scanBodyFile(path, css, family, &textSize) && !css.hasCacheLookupFailure();
+bool ChapterHtmlSlimParser::measureBodyText(const std::string_view html, const CssParser& css,
+                                            EpubBodyTextSize& textSize) {
+  XML_Parser parser = XML_ParserCreate(nullptr);
+  // Its tables are too large for the task's stack.
+  const auto probe = parser ? makeUniqueNoThrow<BodyFontProbe>(css, true, true) : nullptr;
+  bool ok = probe != nullptr;
+  if (ok) {
+    probe->attach(parser);
+    // A sample usually ends mid-element, so only running out of memory is a failure.
+    ok = XML_Parse(parser, html.data(), static_cast<int>(html.size()), XML_TRUE) == XML_STATUS_OK ||
+         XML_GetErrorCode(parser) != XML_ERROR_NO_MEMORY;
+    textSize = probe->textSize();
+  }
+  if (!ok) LOG_ERR("EHP", "OOM: body text size");
+  if (parser) destroyXmlParser(parser);
+  return ok && !css.hasCacheLookupFailure();
 }
 
 bool ChapterHtmlSlimParser::beginParse() {

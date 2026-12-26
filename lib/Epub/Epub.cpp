@@ -874,9 +874,9 @@ bool Epub::parseChapterStylesheet(CssParser& parser, const std::string& path, co
 
 std::unique_ptr<CssParser> Epub::loadChapterCss(const std::string& htmlPath, const std::string& chapterHref,
                                                 const CssParser::CacheLoadMode mode, size_t fullSize,
-                                                const ExtendChapterCssInput extend, void* context,
-                                                ReusableChapterCss* const reusable) const {
-  const uint64_t reusableIdentity = reusable ? std::exchange(reusable->identity, 0) : 0;
+                                                const ExtendChapterCssInput extend, void* context) const {
+  // Any styles kept from measuring the book are for the first chapter only.
+  ReusableCss openingCss = std::move(openingCss_);
   FsFile html;
   if (!Storage.openFileForRead("EBP", htmlPath, html)) return nullptr;
   if (!extend) fullSize = html.size();
@@ -925,7 +925,14 @@ std::unique_ptr<CssParser> Epub::loadChapterCss(const std::string& htmlPath, con
     return nullptr;
   }
   if (links.tooMany) LOG_ERR("EBP", "XHTML stylesheet link limit reached: %s", chapterHref.c_str());
-  if (links.paths.empty()) {
+  return loadLinkedCss(links.paths, mode, openingCss);
+}
+
+std::unique_ptr<CssParser> Epub::loadLinkedCss(const std::vector<std::string>& paths,
+                                               const CssParser::CacheLoadMode mode, ReusableCss& reusable) const {
+  const uint64_t reusableIdentity = std::exchange(reusable.identity, 0);
+  auto reusableParser = std::move(reusable.parser);
+  if (paths.empty()) {
     // An empty parser still enables inline style attributes.
     return makeCssParserNoThrow({});
   }
@@ -933,7 +940,7 @@ std::unique_ptr<CssParser> Epub::loadChapterCss(const std::string& htmlPath, con
   // Share the compiled sheet set across chapters with the same links in the
   // same order. Include separators so differently split path lists cannot alias.
   uint64_t hash = 14695981039346656037ULL;
-  for (const auto& path : links.paths) {
+  for (const auto& path : paths) {
     for (const unsigned char byte : path) hash = (hash ^ byte) * 1099511628211ULL;
     hash *= 1099511628211ULL;
   }
@@ -941,11 +948,9 @@ std::unique_ptr<CssParser> Epub::loadChapterCss(const std::string& htmlPath, con
   if (CssCacheSource::read(filepath, CssParser::CSS_CACHE_VERSION, CssParser::maxSourceBytes(), source)) {
     for (const auto value : source) hash = (hash ^ value) * 1099511628211ULL;
   }
-  if (reusable) {
-    reusable->identity = hash;
-    if (reusable->parser && reusableIdentity == hash) return std::move(reusable->parser);
-    reusable->parser.reset();
-  }
+  reusable.identity = hash;
+  if (reusableParser && reusableIdentity == hash) return reusableParser;
+  reusableParser.reset();
   char suffix[17];
   snprintf(suffix, sizeof(suffix), "%016llx", static_cast<unsigned long long>(hash));
   const auto cacheDir = cachePath + "/chapter_css/i" + suffix;
@@ -962,7 +967,7 @@ std::unique_ptr<CssParser> Epub::loadChapterCss(const std::string& htmlPath, con
   }
   parser->allowDiskCompilation();
   size_t remainingImports = 64;
-  for (const auto& path : links.paths) {
+  for (const auto& path : paths) {
     if (!parseChapterStylesheet(*parser, path, cacheDir, remainingImports)) {
       if (!parser->ruleLimitReached()) return nullptr;
       break;
@@ -1492,43 +1497,51 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, const XLoc
   return true;
 }
 
-bool Epub::measureBodyText(const int spineIndex, const size_t sampleBytes, ReusableChapterCss& reusableCss,
+bool Epub::measureBodyText(const int spineIndex, const size_t sampleBytes, ReusableCss& reusableCss,
                            EpubBodyTextSize& size, bool& reachedEnd) const {
-  // The start of a chapter is enough, and avoids unpacking a long one twice.
-  class PrefixFile final : public Print {
+  // The start of a chapter is enough, and is small enough to keep off the SD card.
+  class Sample final : public Print {
    public:
-    PrefixFile(FsFile& file, const size_t limit) : file(file), remaining(limit) {}
+    explicit Sample(const size_t limit) : limit(limit), bytes(makeUniqueNoThrow<char[]>(limit)) {}
     size_t write(const uint8_t byte) override { return write(&byte, 1); }
-    size_t write(const uint8_t* bytes, const size_t length) override {
-      const size_t wanted = std::min(length, remaining);
-      const size_t written = file.write(bytes, wanted);
-      remaining -= written;
-      failed = failed || written != wanted;
-      return written;
+    size_t write(const uint8_t* source, const size_t length) override {
+      const size_t wanted = std::min(length, limit - used);
+      memcpy(bytes.get() + used, source, wanted);
+      used += wanted;
+      return wanted;
     }
-    bool full() const { return remaining == 0; }
-    bool failed = false;
-
-   private:
-    FsFile& file;
-    size_t remaining;
-  };
+    const size_t limit;
+    const std::unique_ptr<char[]> bytes;
+    size_t used = 0;
+  } sample(sampleBytes);
+  if (!sample.bytes) {
+    LOG_ERR("EBP", "OOM: %u-byte text sample", static_cast<unsigned>(sampleBytes));
+    return false;
+  }
 
   const auto href = getSpineItem(spineIndex).href;
-  const auto path = cachePath + "/.body_text.html";
-  FsFile file;
-  if (href.empty() || !Storage.openFileForWrite("EBP", path, file)) return false;
-  PrefixFile output(file, sampleBytes);
-  const bool streamed = readItemContentsToStream(href, output, 1024, StreamEarlyStop::Immediate);
-  bool ok = file.close() && streamed && !output.failed;
-  if (ok) {
-    auto css =
-        loadChapterCss(path, href, CssParser::CacheLoadMode::PrioritizeLayoutHeap, 0, nullptr, nullptr, &reusableCss);
-    ok = css && ChapterHtmlSlimParser::measureBodyText(path, *css, size);
-    if (ok) reusableCss.parser = std::move(css);
+  if (href.empty() || !readItemContentsToStream(href, sample, 1024, StreamEarlyStop::Immediate)) return false;
+  reachedEnd = sample.used < sample.limit;
+  const std::string_view html(sample.bytes.get(), sample.used);
+
+  const auto slash = href.find_last_of('/');
+  const auto base = slash == std::string::npos ? std::string_view{} : std::string_view(href).substr(0, slash + 1);
+  ChapterStylesheets links{XML_ParserCreate(nullptr), base, {}};
+  if (!links.parser) {
+    LOG_ERR("EBP", "Could not allocate XHTML stylesheet probe");
+    return false;
   }
-  reachedEnd = !output.full();
-  Storage.remove(path.c_str());
+  XML_SetUserData(links.parser, &links);
+  XML_SetElementHandler(links.parser, ChapterStylesheets::start, ChapterStylesheets::end);
+  const bool linksRead =
+      XML_Parse(links.parser, html.data(), static_cast<int>(html.size()), XML_TRUE) == XML_STATUS_OK ||
+      XML_GetErrorCode(links.parser) != XML_ERROR_NO_MEMORY;
+  XML_ParserFree(links.parser);
+  if (!linksRead) return false;
+
+  auto css = loadLinkedCss(links.paths, CssParser::CacheLoadMode::PrioritizeLayoutHeap, reusableCss);
+  const bool ok = css && ChapterHtmlSlimParser::measureBodyText(html, *css, size);
+  if (ok) reusableCss.parser = std::move(css);
   return ok;
 }
 
@@ -1573,7 +1586,7 @@ void Epub::ensureBodyTextScale() {
   std::array<EpubBodyTextSize, 3> samples{};
   std::array<EpubBodyTextSize, 3> shortSamples{};  // Used only if every chapter is short, as in some poetry.
   std::array<uint16_t, EpubBodyTextSize::LOOKUPS> found{};
-  ReusableChapterCss css;
+  ReusableCss css;
   size_t sampleCount = 0, shortCount = 0;
   bool complete = true;
   const auto settled = [&found] { return std::find(found.begin(), found.end(), 0) == found.end(); };
@@ -1594,9 +1607,12 @@ void Epub::ensureBodyTextScale() {
     bool measured = false, reachedEnd = false;
     // Read more only when a long header or heavy markup leaves too little prose to judge.
     for (const size_t sampleBytes : {8 * 1024, 64 * 1024}) {
-      size = {};
-      measured = measureBodyText(low, sampleBytes, css, size, reachedEnd);
-      if (!measured || reachedEnd || size.bytes >= minProseBytes) break;
+      EpubBodyTextSize sampled;
+      // If there is no memory for the longer sample, judge by the shorter one.
+      if (!measureBodyText(low, sampleBytes, css, sampled, reachedEnd)) break;
+      measured = true;
+      size = sampled;
+      if (reachedEnd || size.bytes >= minProseBytes) break;
     }
     if (!measured) {
       LOG_ERR("EBP", "Could not measure the book's text size in spine item %d", low);
@@ -1631,6 +1647,8 @@ void Epub::ensureBodyTextScale() {
     found[lookup] = judgedCount ? nearest->scales[lookup] : 256;
   }
   bodyTextScales_ = found;
+  // The first chapter usually links the same styles. Without PSRAM, free them for the fonts instead.
+  if (psramHeapAvailable()) openingCss_ = std::move(css);
   LOG_DBG("EBP", "Book text size: %04x, Balanced %04x (%lu ms)", static_cast<unsigned>(found[0]),
           static_cast<unsigned>(found[1]), static_cast<unsigned long>(millis() - started));
 

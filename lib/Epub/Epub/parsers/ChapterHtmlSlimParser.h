@@ -129,10 +129,7 @@ class ChapterHtmlSlimParser {
   uint32_t bodyFontFamily = 0;
   bool detectBodyFont();
   static bool scanBodyFont(XML_Parser parser, FsFile& file, const CssParser& css, uint32_t& family,
-                           bool preferParagraph, bool* lowMemoryAbort = nullptr, bool* inputReadError = nullptr,
-                           EpubBodyTextSize* textSize = nullptr);
-  static bool scanBodyFile(const std::string& path, const CssParser& css, uint32_t& family,
-                           EpubBodyTextSize* textSize = nullptr);
+                           bool preferParagraph, bool* lowMemoryAbort = nullptr, bool* inputReadError = nullptr);
   uint8_t imageRendering;
   std::string contentBase;
   std::string imageBasePath;
@@ -515,8 +512,8 @@ class ChapterHtmlSlimParser {
   uint32_t getReferenceTextLength() const { return referenceTextOffset; }
   bool parseAndBuildPages();
   static uint32_t publisherBodyFontFamily(const std::string& path, const CssParser& css);
-  // Measures the size most of a chapter's prose is styled at. False means it could not be read.
-  static bool measureBodyText(const std::string& path, const CssParser& css, EpubBodyTextSize& textSize);
+  // Measures the size most of this chapter text is styled at. False means it could not be read.
+  static bool measureBodyText(std::string_view html, const CssParser& css, EpubBodyTextSize& textSize);
   void setBodyTextScale(const uint16_t scale) {
     const auto size = EpubBodyTextSize::size(scale);
     bodyTextZoom = size ? 256.0f / size : 1.0f;

@@ -2183,13 +2183,10 @@ struct BodyTextSizeTest : ChapterHtmlSlimParserTest {
   const std::string shortText = std::string(200, 'y');
 
   EpubBodyTextSize measure(const std::string& body, const std::string& htmlStyle = "") {
-    HalFile file;
-    file.setContents("<html style='" + htmlStyle + "'><head><title>T</title></head><body>" + body + "</body></html>");
-    XML_Parser xml = XML_ParserCreate(nullptr);
-    uint32_t family = 0;
+    const std::string html =
+        "<html style='" + htmlStyle + "'><head><title>T</title></head><body>" + body + "</body></html>";
     EpubBodyTextSize size;
-    EXPECT_TRUE(ChapterHtmlSlimParser::scanBodyFont(xml, file, cssParser, family, true, nullptr, nullptr, &size));
-    XML_ParserFree(xml);
+    EXPECT_TRUE(ChapterHtmlSlimParser::measureBodyText(html, cssParser, size));
     return size;
   }
 
