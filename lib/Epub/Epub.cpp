@@ -874,7 +874,9 @@ bool Epub::parseChapterStylesheet(CssParser& parser, const std::string& path, co
 
 std::unique_ptr<CssParser> Epub::loadChapterCss(const std::string& htmlPath, const std::string& chapterHref,
                                                 const CssParser::CacheLoadMode mode, size_t fullSize,
-                                                const ExtendChapterCssInput extend, void* context) const {
+                                                const ExtendChapterCssInput extend, void* context,
+                                                ReusableChapterCss* const reusable) const {
+  const uint64_t reusableIdentity = reusable ? std::exchange(reusable->identity, 0) : 0;
   FsFile html;
   if (!Storage.openFileForRead("EBP", htmlPath, html)) return nullptr;
   if (!extend) fullSize = html.size();
@@ -938,6 +940,11 @@ std::unique_ptr<CssParser> Epub::loadChapterCss(const std::string& htmlPath, con
   CssCacheSource::Identity source{};
   if (CssCacheSource::read(filepath, CssParser::CSS_CACHE_VERSION, CssParser::maxSourceBytes(), source)) {
     for (const auto value : source) hash = (hash ^ value) * 1099511628211ULL;
+  }
+  if (reusable) {
+    reusable->identity = hash;
+    if (reusable->parser && reusableIdentity == hash) return std::move(reusable->parser);
+    reusable->parser.reset();
   }
   char suffix[17];
   snprintf(suffix, sizeof(suffix), "%016llx", static_cast<unsigned long long>(hash));
@@ -1485,11 +1492,12 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, const XLoc
   return true;
 }
 
-bool Epub::measureBodyText(const int spineIndex, EpubBodyTextSize& size) const {
+bool Epub::measureBodyText(const int spineIndex, const size_t sampleBytes, ReusableChapterCss& reusableCss,
+                           EpubBodyTextSize& size, bool& reachedEnd) const {
   // The start of a chapter is enough, and avoids unpacking a long one twice.
   class PrefixFile final : public Print {
    public:
-    explicit PrefixFile(FsFile& file) : file(file) {}
+    PrefixFile(FsFile& file, const size_t limit) : file(file), remaining(limit) {}
     size_t write(const uint8_t byte) override { return write(&byte, 1); }
     size_t write(const uint8_t* bytes, const size_t length) override {
       const size_t wanted = std::min(length, remaining);
@@ -1498,24 +1506,28 @@ bool Epub::measureBodyText(const int spineIndex, EpubBodyTextSize& size) const {
       failed = failed || written != wanted;
       return written;
     }
+    bool full() const { return remaining == 0; }
     bool failed = false;
 
    private:
     FsFile& file;
-    size_t remaining = 24 * 1024;
+    size_t remaining;
   };
 
   const auto href = getSpineItem(spineIndex).href;
   const auto path = cachePath + "/.body_text.html";
   FsFile file;
   if (href.empty() || !Storage.openFileForWrite("EBP", path, file)) return false;
-  PrefixFile output(file);
+  PrefixFile output(file, sampleBytes);
   const bool streamed = readItemContentsToStream(href, output, 1024, StreamEarlyStop::Immediate);
   bool ok = file.close() && streamed && !output.failed;
   if (ok) {
-    const auto css = loadChapterCss(path, href, CssParser::CacheLoadMode::PrioritizeLayoutHeap);
+    auto css =
+        loadChapterCss(path, href, CssParser::CacheLoadMode::PrioritizeLayoutHeap, 0, nullptr, nullptr, &reusableCss);
     ok = css && ChapterHtmlSlimParser::measureBodyText(path, *css, size);
+    if (ok) reusableCss.parser = std::move(css);
   }
+  reachedEnd = !output.full();
   Storage.remove(path.c_str());
   return ok;
 }
@@ -1530,7 +1542,7 @@ void Epub::ensureBodyTextScale() {
     std::array<uint16_t, EpubBodyTextSize::LOOKUPS> scales{};
   } record;
   static_assert(sizeof(Record) == 7 * sizeof(uint32_t));
-  constexpr uint32_t recordMagic = 0x42545301;  // "BTS", version 1
+  constexpr uint32_t recordMagic = 0x42545302;  // "BTS", version 2
   const auto validScale = [](const uint16_t scale) {
     return EpubBodyTextSize::size(scale) > 0 && EpubBodyTextSize::size(scale) <= 8 * 256;
   };
@@ -1559,8 +1571,10 @@ void Epub::ensureBodyTextScale() {
   constexpr uint32_t minProseBytes = 1000;
   std::array<int, 3> chapters{-1, -1, -1};
   std::array<EpubBodyTextSize, 3> samples{};
+  std::array<EpubBodyTextSize, 3> shortSamples{};  // Used only if every chapter is short, as in some poetry.
   std::array<uint16_t, EpubBodyTextSize::LOOKUPS> found{};
-  size_t sampleCount = 0;
+  ReusableChapterCss css;
+  size_t sampleCount = 0, shortCount = 0;
   bool complete = true;
   const auto settled = [&found] { return std::find(found.begin(), found.end(), 0) == found.end(); };
   for (size_t position = 0; position < chapters.size() && !settled(); ++position) {
@@ -1576,14 +1590,24 @@ void Epub::ensureBodyTextScale() {
     }
     if (std::find(chapters.begin(), chapters.end(), low) != chapters.end()) continue;
     chapters[position] = low;
-    auto& size = samples[sampleCount];
-    size = {};
-    if (!measureBodyText(low, size)) {
+    EpubBodyTextSize size;
+    bool measured = false, reachedEnd = false;
+    // Read more only when a long header or heavy markup leaves too little prose to judge.
+    for (const size_t sampleBytes : {8 * 1024, 64 * 1024}) {
+      size = {};
+      measured = measureBodyText(low, sampleBytes, css, size, reachedEnd);
+      if (!measured || reachedEnd || size.bytes >= minProseBytes) break;
+    }
+    if (!measured) {
       LOG_ERR("EBP", "Could not measure the book's text size in spine item %d", low);
       complete = false;
       continue;
     }
-    if (size.bytes < minProseBytes) continue;
+    if (size.bytes < minProseBytes) {
+      if (size.bytes) shortSamples[shortCount++] = size;
+      continue;
+    }
+    samples[sampleCount] = size;
     for (size_t lookup = 0; lookup < found.size(); ++lookup) {
       const auto scale = size.scales[lookup];
       bool agreed = sampleCount == 0 && scale == 256;
@@ -1594,9 +1618,17 @@ void Epub::ensureBodyTextScale() {
   }
   // Without agreement, a chapter that could not be read may still settle it next time.
   if (!settled() && !complete) return;
+  // Otherwise the chapter nearest the normal size decides, so normal chapters stay normal.
+  const auto& judged = sampleCount ? samples : shortSamples;
+  const size_t judgedCount = sampleCount ? sampleCount : shortCount;
   for (size_t lookup = 0; lookup < found.size(); ++lookup) {
-    // A short book may have only one chapter with enough prose to judge.
-    if (!found[lookup]) found[lookup] = sampleCount == 1 ? samples[0].scales[lookup] : 256;
+    if (found[lookup]) continue;
+    const auto change = [lookup](const EpubBodyTextSize& sample) {
+      return std::abs(EpubBodyTextSize::size(sample.scales[lookup]) - 256);
+    };
+    const auto nearest = std::min_element(judged.begin(), judged.begin() + judgedCount,
+                                          [&](const auto& a, const auto& b) { return change(a) < change(b); });
+    found[lookup] = judgedCount ? nearest->scales[lookup] : 256;
   }
   bodyTextScales_ = found;
   LOG_DBG("EBP", "Book text size: %04x, Balanced %04x (%lu ms)", static_cast<unsigned>(found[0]),

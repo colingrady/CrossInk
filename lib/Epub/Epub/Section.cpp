@@ -46,7 +46,7 @@ uint16_t bodyTextScale(const ReaderRenderSpec& spec, const Epub& epub) {
 
 uint32_t wordLayoutIdentity(const ReaderRenderSpec& spec, const Epub& epub) {
   uint32_t identity = spec.hyphenationEnabled ? Hyphenator::patternIdentity(epub.getLanguage()) : 0u;
-  // Only books with smaller main text change size, so other cached layouts stay valid.
+  // Only books that resize their main text change, so other cached layouts stay valid.
   if (const auto scale = bodyTextScale(spec, epub); scale != 256) identity ^= 0x42540000u | scale;
   if (spec.focusReadingEnabled) identity ^= FocusReading::LAYOUT_IDENTITY;
   // Older cached pages added paragraph spacing at explicit HTML line breaks.

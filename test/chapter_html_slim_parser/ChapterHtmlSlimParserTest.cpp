@@ -2241,7 +2241,9 @@ TEST_F(BodyTextSizeTest, SmallerPassagesInANormalBookStaySmaller) {
   EXPECT_EQ(measure(words + passage + words).scales[0], 256);
   std::string mixed;
   for (const char* size : {"70%", "80%", "90%"}) mixed += "<p style='font-size: " + std::string(size) + "'>x y z</p>";
-  EXPECT_EQ(measure(mixed).scales[0], 256);
+  // All of it is smaller, so the one nearest normal matches the chosen size.
+  EXPECT_EQ(measure(mixed).scales[0], 230);
+  EXPECT_EQ(measure(mixed + "<p>x y z</p>").scales[0], 256);
 
   restart(10, 256);
   EXPECT_EQ(drawn({{"p", ""}}), 10);
@@ -2297,21 +2299,29 @@ TEST_F(BodyTextSizeTest, RemSizesFollowASmallRootAtEveryReaderSize) {
   }
 }
 
-TEST_F(BodyTextSizeTest, LargerMainTextIsTheBooksChoiceUnlessBodyWasReduced) {
-  const std::string large = "<p style='font-size: 1.2em'>" + longText + "</p>";
-  EXPECT_EQ(measure(large).scales[0], 256);
-
+TEST_F(BodyTextSizeTest, LargerMainTextUsesReaderSizeToo) {
+  const auto check = [this](const char* bodyStyle, const char* style) {
+    cssParser.rulesBySelector_["body"] = CssParser::parseInlineStyle(bodyStyle);
+    const std::string prose = "<p style='" + std::string(style) + "'>" + longText + "</p>";
+    const auto scale = measure(prose).scales[0];
+    EXPECT_GT(scale, 256) << bodyStyle << style;
+    for (uint8_t points = 8; points <= 22; ++points) {
+      restart(points, scale);
+      EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"p", style}}), points) << bodyStyle << style;
+    }
+  };
+  check("", "font-size: 1.2em");
+  check("", "font-size: 14pt");
+  check("font-size: 120%", "");
   // Layout ignores the smaller body size, which left these paragraphs at 160%.
-  cssParser.rulesBySelector_["body"] = CssParser::parseInlineStyle("font-size: 62.5%");
-  const auto scale = measure("<p style='font-size: 1.6em'>" + longText + "</p>").scales[0];
-  EXPECT_NEAR(scale, 410, 1);
-  for (uint8_t points = 8; points <= 22; ++points) {
-    restart(points, scale);
-    EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"p", "font-size: 1.6em"}}), points);
-  }
-  // 62.5% of 1.92em is still 20% larger than normal.
-  restart(10, measure("<p style='font-size: 1.92em'>" + longText + "</p>").scales[0]);
-  EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"p", "font-size: 1.92em"}}), 12);
+  check("font-size: 62.5%", "font-size: 1.6em");
+  cssParser.rulesBySelector_.clear();
+
+  // A heading keeps its proportion, and larger passages in a normal book stay larger.
+  restart(10, measure("<p style='font-size: 1.2em'>" + longText + "</p>").scales[0]);
+  EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"h1", "font-size: 2.4em"}}), 20);
+  const std::string passage = "<p style='font-size: 1.2em'>" + shortText + "</p>";
+  EXPECT_EQ(measure("<p>" + longText + "</p>" + passage).scales[0], 256);
 }
 
 TEST_F(BodyTextSizeTest, BuiltInFontSizesDoNotRoundSpanTextUp) {

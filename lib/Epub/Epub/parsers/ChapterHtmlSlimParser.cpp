@@ -324,7 +324,6 @@ class BodySizeTally {
   std::array<Usage, MAX_SIZES> usage{};
   uint32_t total = 0;
   float root = 1.0f;
-  float ignoredShrink = 1.0f;  // A smaller body size that layout leaves out
 
  public:
   void open(const size_t index, const char* tag, const CssStyle& css) {
@@ -338,7 +337,6 @@ class BodySizeTally {
     bool normalizedBody;
     const float parent = block ? frame.block : frame.text;
     frame.text = std::clamp(publisherFontScale(css, tag, parent, root, normalizedBody), 0.1f, 8.0f);
-    if (normalizedBody) ignoredShrink = publisherFontScale(css, "", parent, root, normalizedBody);
     if (block) frame.block = frame.text;
     if (isRoot) root = frame.text;
   }
@@ -355,16 +353,19 @@ class BodySizeTally {
     }
   }
 
-  // Only a size covering more than half the prose is the book's text size.
+  // The book's text size covers more than half the prose. Failing that, take the
+  // one nearest the normal size that covers a quarter, so normal text stays normal.
   uint16_t scale() const {
-    float main = 1.0f;
+    uint16_t scale = 0;
     for (const auto& size : usage) {
-      if (size.bytes > total / 2) main = size.scale / 256.0f;
+      if (size.bytes > total / 2) {
+        scale = size.scale;
+        break;
+      }
+      if (size.bytes && size.bytes >= total / 4 && (!scale || std::abs(size.scale - 256) < std::abs(scale - 256)))
+        scale = size.scale;
     }
-    // Main text the book itself makes larger stays larger. Count the ignored body
-    // size: 62.5% on body and 1.6em on paragraphs is normal text, not large text.
-    main /= std::max(1.0f, main * ignoredShrink);
-    const auto scale = static_cast<uint16_t>(main * 256.0f + 0.5f);
+    if (!scale) scale = 256;
     return root < 1.0f ? scale | EpubBodyTextSize::SMALL_ROOT : scale;
   }
   uint32_t bytes() const { return total; }

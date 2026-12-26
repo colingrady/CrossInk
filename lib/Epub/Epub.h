@@ -133,7 +133,6 @@ class Epub {
   bool sourceSpineMapDeclared = false;
   bool bodyTextMeasured_ = false;
   std::array<uint16_t, EpubBodyTextSize::LOOKUPS> bodyTextScales_{256, 256};
-  bool measureBodyText(int spineIndex, EpubBodyTextSize& size) const;
   enum class CssParseStatus : uint8_t {
     Failed,
     Partial,
@@ -304,9 +303,15 @@ class Epub {
                                  uint16_t& currentSiblingIndex) const;
   // Chapter layout must never consult the aggregate book font/size catalog.
   using ExtendChapterCssInput = bool (*)(void*, size_t);
+  // Styles kept from one chapter, for the next one if it links the same stylesheets.
+  struct ReusableChapterCss {
+    std::unique_ptr<CssParser> parser;
+    uint64_t identity = 0;  // Zero when the last chapter linked none.
+  };
   std::unique_ptr<CssParser> loadChapterCss(const std::string& htmlPath, const std::string& chapterHref,
                                             CssParser::CacheLoadMode mode, size_t fullSize = 0,
-                                            ExtendChapterCssInput extend = nullptr, void* context = nullptr) const;
+                                            ExtendChapterCssInput extend = nullptr, void* context = nullptr,
+                                            ReusableChapterCss* reusable = nullptr) const;
   CssParser* getCssParser() const { return cssParser.get(); }
   // Load or build the CSS rule cache on demand when the reader enables
   // publisher styles after opening a book with CSS loading skipped.
@@ -320,6 +325,8 @@ class Epub {
   int resolveHrefToSpineIndex(const std::string& href, int sourceSpineIndex) const;
 
  private:
+  bool measureBodyText(int spineIndex, size_t sampleBytes, ReusableChapterCss& css, EpubBodyTextSize& size,
+                       bool& reachedEnd) const;
   std::string getCachedCoverImagePath(const std::string& coverImageHref) const;
   bool ensureCachedCoverImage(const std::string& coverImageHref, std::string& outPath) const;
   bool generateThumbBmpInternal(int width, int height, bool adaptiveContain, const GfxRenderer* renderer,

@@ -1369,7 +1369,7 @@ A missing or mismatched record falls back to individual chapter cache checks.
 
 The size most of a book's prose is styled at, measured once from up to three
 chapters near the middle of the book. The payload is 28 bytes: a six-word source
-identity (`0x42545301`, CSS cache version, EPUB size low and high words, EPUB
+identity (`0x42545302`, CSS cache version, EPUB size low and high words, EPUB
 modification time, CSS source limit) and two `uint16_t` sizes: one for CrossInk
 Default mode and one for Balanced, which ignores some CSS rules. The low 15 bits are
 1-2048, where 256 is the reader's own size; the high bit marks a book whose `html`
