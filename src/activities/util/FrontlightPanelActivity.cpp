@@ -789,13 +789,15 @@ void FrontlightPanelActivity::render(RenderLock&&) {
   // The dialog is the topmost layer.
   if (optionPopup.isActive()) optionPopup.render(renderer);
 
-#if CROSSINK_HAS_NATIVE_GRAY16
   if (context.activeReaderBook) {
+#if CROSSINK_HAS_NATIVE_GRAY16
     ReaderUtils::displayTextSelection(renderer);
-    return;
-  }
+#else
+    renderer.displayMenuOverPage();
 #endif
-  renderer.displayBuffer();
+  } else {
+    renderer.displayBuffer();
+  }
 }
 
 #ifdef SIMULATOR

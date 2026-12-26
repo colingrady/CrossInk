@@ -42,6 +42,7 @@
 - Load built-in reading fonts faster at startup and wake on ESP32-S3 readers ([Discussion #1063](https://github.com/uxjulia/CrossInk/discussions/1063) by Colin Grady).
 - On touch readers, the Dashboard theme uses the full screen height for a progress bar and the book's author on Home and the sleep screen. Average session time replaces the progress figure beside the cover.
 - Make Back and the + and − buttons easier to tap in reader settings, especially on Metalio 4 Plus.
+- On X4 Pro, open the Frontlight drawer faster without flashing the whole screen over a book ([Discussion #1069](https://github.com/uxjulia/CrossInk/discussions/1069) by Colin Grady).
 
 ### Fixed
 
