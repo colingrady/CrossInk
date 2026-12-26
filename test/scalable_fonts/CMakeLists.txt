@@ -101,3 +101,11 @@ file(GLOB scalable_font_adapter_test_SHAPER_SOURCES ../../lib/OtShaper/*.cpp)
 target_sources(scalable_font_adapter_test PRIVATE ../../lib/EpdFont/ComplexShaper.cpp
   ../../lib/Utf8/Utf8.cpp ${scalable_font_adapter_test_SHAPER_SOURCES})
 target_include_directories(scalable_font_adapter_test PRIVATE ../../lib/OtShaper ../../lib/Utf8 ../complex_shaper/stubs)
+
+add_executable(fixed_arena_allocator_test FixedArenaAllocatorTest.cpp)
+target_compile_options(fixed_arena_allocator_test PRIVATE -UNDEBUG)
+if(SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(fixed_arena_allocator_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(fixed_arena_allocator_test PRIVATE -fsanitize=address,undefined)
+endif()
+add_test(NAME fixed_arena_allocator COMMAND fixed_arena_allocator_test)
