@@ -153,12 +153,29 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
     einkDisplay.requestResync(1);
   }
 
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  // Clear the page left around a drawer before showing the screen after it.
+  if (pageCleanOwed && !readerRefresh && mode == RefreshMode::FAST_REFRESH) mode = RefreshMode::HALF_REFRESH;
+#endif
   rejectPlainUiBaseline();
   einkDisplay.displayBuffer(convertRefreshMode(mode), turnOffScreen);
 #if (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC) && FREEINK_FB_PSRAM && !defined(SIMULATOR)
   lastPaintWasPlainUi = !readerRefresh && !turnOffScreen && !einkDisplay.isInverted() && einkDisplay.displayCommitted();
 #endif
 }
+
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+void HalDisplay::displayMenuOverPage(const bool turnOffScreen) {
+  // Only the first update follows the page itself; later ones are ordinary UI.
+  const bool overPage = smoothedPageShown;
+  const bool cleanOwed = overPage || pageCleanOwed;
+  pageCleanOwed = false;
+  if (overPage) setReaderRefresh(true);
+  displayBuffer(RefreshMode::FAST_REFRESH, turnOffScreen);
+  if (overPage) setReaderRefresh(false);
+  pageCleanOwed = cleanOwed;
+}
+#endif
 
 void HalDisplay::displayWindow(uint16_t x, uint16_t y, uint16_t width, uint16_t height, bool turnOffScreen) {
   rejectPlainUiBaseline();
@@ -183,9 +200,16 @@ bool HalDisplay::supportsMonochromeProgressWindow() const {
 bool HalDisplay::canUpdateGrayscaleWindow() const { return einkDisplay.canUpdateGrayscaleWindow(); }
 
 bool HalDisplay::displayGrayscaleWindow(uint16_t x, uint16_t y, uint16_t width, uint16_t height) {
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  const bool smoothedPage = smoothedPageShown;
+#endif
   rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
-  return einkDisplay.displayGrayscaleWindow(x, y, width, height);
+  const bool painted = einkDisplay.displayGrayscaleWindow(x, y, width, height);
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  smoothedPageShown = smoothedPage;  // Only a part of the page changed.
+#endif
+  return painted;
 }
 
 void HalDisplay::setInverted(bool inverted) {
@@ -277,6 +301,10 @@ void HalDisplay::rejectPlainUiBaseline() {
 #endif
 #if (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC) && FREEINK_FB_PSRAM && !defined(SIMULATOR)
   lastPaintWasPlainUi = false;
+#endif
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  smoothedPageShown = false;
+  pageCleanOwed = false;
 #endif
 }
 
@@ -370,6 +398,9 @@ void HalDisplay::displayGrayBuffer(bool turnOffScreen) {
   rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   einkDisplay.displayGrayBuffer(turnOffScreen);
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  smoothedPageShown = readerRefresh && !einkDisplay.isInverted();
+#endif
 }
 
 void HalDisplay::writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t* rows, uint16_t yStart, uint16_t numRows) {

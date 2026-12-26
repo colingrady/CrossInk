@@ -744,7 +744,11 @@ void FrontlightPanelActivity::render(RenderLock&&) {
   // The dialog is the topmost layer.
   if (optionPopup.isActive()) optionPopup.render(renderer);
 
-  renderer.displayBuffer();
+  if (context.activeReaderBook) {
+    renderer.displayMenuOverPage();
+  } else {
+    renderer.displayBuffer();
+  }
 }
 
 #ifdef SIMULATOR

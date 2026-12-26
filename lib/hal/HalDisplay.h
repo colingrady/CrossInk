@@ -86,6 +86,12 @@ class HalDisplay {
   void setInverted(bool inverted);
   // Called under RenderLock around book-page presentation, including its AA pass.
   void setReaderRefresh(bool reading);
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  // Fast update for a drawer over an open book. The X4 Pro drivers clean the
+  // whole panel on the first UI update after a smoothed page. Here most of the
+  // page stays visible, so leave that clean to the next full UI screen.
+  void displayMenuOverPage(bool turnOffScreen = false);
+#endif
   // Short-lived eligibility, not a request to reset the driver or skip resync.
   bool hasPlainUiBaselineForReaderEntry(bool fromBookSelection);
   void setOverlayFullTone(bool fullTone);
@@ -184,6 +190,10 @@ class HalDisplay {
 #if (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC) && FREEINK_FB_PSRAM && !defined(SIMULATOR)
   bool lastPaintWasPlainUi = false;
   bool readerRefresh = false;
+#endif
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  bool smoothedPageShown = false;
+  bool pageCleanOwed = false;
 #endif
   void rejectPlainUiBaseline();
 #ifndef SIMULATOR
