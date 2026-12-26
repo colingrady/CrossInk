@@ -7,6 +7,10 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
+#ifdef SIMULATOR
+#include <Arduino.h>
+#endif
 #include <ObfuscationUtils.h>
 #include <PersistableStore.h>
 #include <ScalableBuiltins.h>
@@ -255,6 +259,7 @@ bool isValidQuickActionSlot(const uint8_t action) {
          action == CrossPointSettings::PREVIOUS_PAGE || action == CrossPointSettings::NEARBY_POSITION_SYNC ||
          action == CrossPointSettings::LIBRARY || action == CrossPointSettings::HOME_READER ||
          action == CrossPointSettings::BACK_HOME || action == CrossPointSettings::SELECT_CHAPTER ||
+         action == CrossPointSettings::SEARCH_BOOK || action == CrossPointSettings::ZOOM_IMAGE ||
          action == CrossPointSettings::TOGGLE_PAGE_TURN_GESTURES || action == CrossPointSettings::ROTATE_FLIP ||
          action == CrossPointSettings::ROTATE_CCW || action == CrossPointSettings::ROTATE_CW;
 }
@@ -270,6 +275,8 @@ uint8_t migrateTiltDirectionValue(const uint8_t direction) {
 const char* CrossPointSettings::getDefaultDeviceName() {
 #if (defined(FREEINK_DEVICE_X4CLASSIC) && FREEINK_DEVICE_X4CLASSIC) || defined(SIMULATOR_DEVICE_X4_CLASSIC)
   return "X4 Classic";
+#elif FREEINK_DEVICE_METALIO_EINK4_PLUS || defined(SIMULATOR_DEVICE_METALIO_EINK4_PLUS)
+  return "CrossInk Metalio 4 Plus";
 #elif defined(FREEINK_DEVICE_EEGO_A4) && FREEINK_DEVICE_EEGO_A4
   return "Crossink EEGO A4";
 #endif
@@ -284,7 +291,26 @@ const char* CrossPointSettings::getEffectiveDeviceName() const {
   return isValidDeviceName(deviceName) ? deviceName : getDefaultDeviceName();
 }
 
+const char* CrossPointSettings::getShortDeviceName() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS || defined(SIMULATOR_DEVICE_METALIO_EINK4_PLUS)
+  // The full default is longer than the existing Nearby/name-editor limit.
+  if (!isValidDeviceName(deviceName)) return "Metalio 4 Plus";
+#endif
+  return getEffectiveDeviceName();
+}
+
 void CrossPointSettings::validateFrontButtonMapping(CrossPointSettings& settings) {
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    settings.frontButtonBack = FRONT_HW_BACK;
+    settings.frontButtonConfirm = FRONT_HW_CONFIRM;
+    const auto left = settings.frontButtonLeft;
+    const auto right = settings.frontButtonRight;
+    if (!((left == FRONT_HW_LEFT && right == FRONT_HW_RIGHT) || (left == FRONT_HW_RIGHT && right == FRONT_HW_LEFT))) {
+      settings.frontButtonLeft = FRONT_HW_LEFT;
+      settings.frontButtonRight = FRONT_HW_RIGHT;
+    }
+    return;
+  }
   const uint8_t mapping[] = {settings.frontButtonBack, settings.frontButtonConfirm, settings.frontButtonLeft,
                              settings.frontButtonRight};
   for (size_t i = 0; i < 4; i++) {
@@ -309,6 +335,8 @@ bool CrossPointSettings::isTwoFingerSwipeActionAvailable(const uint8_t action, c
     case TWO_FINGER_SWIPE_ROTATE_CCW:
     case TWO_FINGER_SWIPE_ROTATE_CW:
     case TWO_FINGER_SWIPE_SELECT_CHAPTER:
+    case TWO_FINGER_SWIPE_SEARCH_BOOK:
+    case TWO_FINGER_SWIPE_ZOOM_IMAGE:
     case TWO_FINGER_SWIPE_TOGGLE_PAGE_TURN_GESTURES:
     case TWO_FINGER_SWIPE_NEXT_CHAPTER:
     case TWO_FINGER_SWIPE_PREVIOUS_CHAPTER:
@@ -359,6 +387,17 @@ bool CrossPointSettings::normalizeTwoFingerSwipeActions(CrossPointSettings& sett
 }
 
 void CrossPointSettings::validateReaderFrontButtonMapping(CrossPointSettings& settings) {
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    settings.readerFrontButtonBack = FRONT_HW_BACK;
+    settings.readerFrontButtonConfirm = FRONT_HW_CONFIRM;
+    const auto left = settings.readerFrontButtonLeft;
+    const auto right = settings.readerFrontButtonRight;
+    if (!((left == FRONT_HW_LEFT && right == FRONT_HW_RIGHT) || (left == FRONT_HW_RIGHT && right == FRONT_HW_LEFT))) {
+      settings.readerFrontButtonLeft = FRONT_HW_LEFT;
+      settings.readerFrontButtonRight = FRONT_HW_RIGHT;
+    }
+    return;
+  }
   const uint8_t mapping[] = {settings.readerFrontButtonBack, settings.readerFrontButtonConfirm,
                              settings.readerFrontButtonLeft, settings.readerFrontButtonRight};
   for (size_t i = 0; i < 4; i++) {
@@ -374,14 +413,25 @@ void CrossPointSettings::validateReaderFrontButtonMapping(CrossPointSettings& se
   }
 }
 
+uint8_t CrossPointSettings::effectiveLongPressMenuAction() const {
+  return deviceUsesMetalioFrontButtons() ? static_cast<uint8_t>(LONG_MENU_OFF) : longPressMenuAction;
+}
+
 uint8_t CrossPointSettings::defaultUiScale() { return UI_SCALE_SMALL; }
 
-uint8_t CrossPointSettings::defaultIndexingMethod() {
-#if FREEINK_MCU_S3
-  return INDEXING_INCREMENTAL;
+uint8_t CrossPointSettings::defaultIndexingMethod() { return INDEXING_INCREMENTAL; }
+
+bool CrossPointSettings::fullSectionIndexingAvailable() {
+#ifdef SIMULATOR
+  return ESP.getPsramSize() == 0;
 #else
-  return INDEXING_FULL_SECTION;
+  return !psramHeapAvailable();
 #endif
+}
+
+uint8_t CrossPointSettings::normalizeIndexingMethod(const uint8_t value) {
+  return value == INDEXING_FULL_SECTION && fullSectionIndexingAvailable() ? INDEXING_FULL_SECTION
+                                                                          : INDEXING_INCREMENTAL;
 }
 
 uint8_t CrossPointSettings::sleepTimeoutEnumToMinutes(const uint8_t legacyValue) {
@@ -496,6 +546,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
     } else {
       uint8_t value = this->*(info.valuePtr);
       if (isSleepScreenSetting(info)) value = sleepScreenModeToStorage(value);
+      if (info.valuePtr == &CrossPointSettings::indexingMethod) value = normalizeIndexingMethod(value);
       doc[info.key] = value;
     }
   });
@@ -556,6 +607,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["screenInverted"] = screenInverted;
   if (darkModeAppliedBoundary != 0) doc["darkModeAppliedBoundary"] = darkModeAppliedBoundary;
   doc["pluginsEnabled"] = pluginsEnabled;
+#if CROSSPOINT_DESSEN_APPS
+  if (customHomeApp[0]) doc["customHomeApp"] = customHomeApp;
+#endif
   doc["pluginHubPromptHidden"] = pluginHubPromptHidden;
 }
 
@@ -665,7 +719,27 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
       valueDefault = PAGE_DIRECTION_PREVIOUS;
     if (info.valuePtr == &CrossPointSettings::pageTurnRight || info.valuePtr == &CrossPointSettings::pageTurnDown)
       valueDefault = PAGE_DIRECTION_NEXT;
+    if (info.valuePtr == &CrossPointSettings::sideShortcutPressAction) valueDefault = SIDE_SHORTCUT_SELECT;
+    if (info.valuePtr == &CrossPointSettings::sideShortcutLongPressAction ||
+        info.valuePtr == &CrossPointSettings::sideShortcutDoubleTapAction ||
+        info.valuePtr == &CrossPointSettings::frontButtonLeftDouble ||
+        info.valuePtr == &CrossPointSettings::frontButtonRightDouble)
+      valueDefault = IGNORE;
     uint8_t value = doc[info.key] | valueDefault;
+    if constexpr (deviceUsesMetalioFrontButtons()) {
+      // Both old enabled modes rotated only the Metalio bezel pair.
+      if (info.valuePtr == &CrossPointSettings::frontButtonOrientationAware &&
+          value == FRONT_ORIENTATION_AWARE_ALL_BUTTONS) {
+        value = FRONT_ORIENTATION_AWARE_NAV_BUTTONS;
+        needsResave = true;
+      }
+    }
+    if (info.valuePtr == &CrossPointSettings::indexingMethod) {
+      const auto normalized = normalizeIndexingMethod(value);
+      needsResave |= normalized != value;
+      indexingMethod = normalized;
+      return;
+    }
     // CrossPoint stores normal spacing as 100%; CrossInk stores it as level 0.
     // Keep native CrossInk levels intact, including files at the legacy path.
     if (importingCrossPoint && info.valuePtr == &CrossPointSettings::wordSpacing && value == 100) {
@@ -998,6 +1072,23 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
   readerFrontButtonRight = clamp(doc["readerFrontButtonRight"] | static_cast<uint8_t>(FRONT_HW_RIGHT),
                                  FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_RIGHT);
   validateReaderFrontButtonMapping(*this);
+  bool movedFrontHoldActions = false;
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    // Preserve a previously reversed pair when replacing the Metalio remap wizard.
+    const bool leftWasNext = (readerFrontButtonsEnabled ? readerFrontButtonLeft : frontButtonLeft) == FRONT_HW_RIGHT;
+    if (doc["frontButtonLeftShort"].isNull()) {
+      frontButtonLeftShort = leftWasNext ? PAGE_TURN : PREVIOUS_PAGE;
+      needsResave = true;
+    }
+    if (doc["frontButtonRightShort"].isNull()) {
+      frontButtonRightShort = leftWasNext ? PREVIOUS_PAGE : PAGE_TURN;
+      needsResave = true;
+    }
+    if (leftWasNext && doc["frontButtonLeftShort"].isNull() && doc["frontButtonRightShort"].isNull()) {
+      std::swap(frontButtonLeftLong, frontButtonRightLong);
+      movedFrontHoldActions = true;
+    }
+  }
 
   const uint8_t storedFontFamily = doc["fontFamily"] | static_cast<uint8_t>(0);
   fontFamily = clamp(storedFontFamily, BUILTIN_FONT_COUNT, 0);
@@ -1020,8 +1111,15 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
       }
     }
   }
-  const uint8_t persistedQuickActionsTrigger =
-      doc["quickActionsTrigger"] | static_cast<uint8_t>(QuickActions::Trigger::None);
+  uint8_t persistedQuickActionsTrigger = doc["quickActionsTrigger"] | static_cast<uint8_t>(QuickActions::Trigger::None);
+  if (movedFrontHoldActions) {
+    constexpr auto left = static_cast<uint8_t>(QuickActions::Trigger::FrontLeftLong);
+    constexpr auto right = static_cast<uint8_t>(QuickActions::Trigger::FrontRightLong);
+    if (persistedQuickActionsTrigger == left)
+      persistedQuickActionsTrigger = right;
+    else if (persistedQuickActionsTrigger == right)
+      persistedQuickActionsTrigger = left;
+  }
   const bool unavailableHomeTrigger =
       !gpio.hasHomeKey() && persistedQuickActionsTrigger >= static_cast<uint8_t>(QuickActions::Trigger::TapHome) &&
       persistedQuickActionsTrigger <= static_cast<uint8_t>(QuickActions::Trigger::DoubleTapHome);
@@ -1068,6 +1166,14 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
   }
   clockDateHasBeenSynced = clamp(doc["clockDateHasBeenSynced"] | static_cast<uint8_t>(0), 2, 0);
 
+#if CROSSPOINT_DESSEN_APPS
+  const char* launcherPath = doc["customHomeApp"] | "";
+  const size_t launcherLen = strlen(launcherPath);
+  if (launcherLen < sizeof(customHomeApp))
+    memcpy(customHomeApp, launcherPath, launcherLen + 1);
+  else
+    customHomeApp[0] = '\0';
+#endif
   if (doc["pluginsEnabled"].isNull()) {
     pluginsEnabled = PluginLocations::anyPluginInstalledOnDisk() ? 1 : 0;
     needsResave = true;
@@ -1089,13 +1195,15 @@ bool CrossPointSettings::saveToFile() const {
   return PersistableStoreBase::writeDocToFileAtomic(SETTINGS_FILE_JSON, doc);
 }
 
-bool CrossPointSettings::loadFromFile() {
-  if (!PersistableStoreBase::recoverAtomicFile(SETTINGS_FILE_JSON)) return false;
+bool CrossPointSettings::loadFromFile(const bool knownCleanPrimary) {
+  if (!knownCleanPrimary && !PersistableStoreBase::recoverAtomicFile(SETTINGS_FILE_JSON)) return false;
   enum class JsonLoadStatus : uint8_t { MissingOrEmpty, Loaded, Failed };
 
-  auto loadJsonSettings = [this](const char* path, bool migrateToCurrentPath) -> JsonLoadStatus {
+  auto loadJsonSettings = [this](const char* path, bool migrateToCurrentPath,
+                                 bool knownPrimary = false) -> JsonLoadStatus {
     JsonDocument doc;
-    if (PersistableStoreBase::readDocFromFile(path, doc)) {
+    if (knownPrimary ? PersistableStoreBase::readResolvedDocFromFile(path, doc)
+                     : PersistableStoreBase::readDocFromFile(path, doc)) {
       bool result = false;
       bool resave = false;
       {
@@ -1126,8 +1234,9 @@ bool CrossPointSettings::loadFromFile() {
 
   // Prefer CrossInk's namespaced settings file. Use the old generic file only
   // as a migration fallback so other firmware can keep its own settings.json.
-  const bool hasCrossInkSettings = Storage.exists(SETTINGS_FILE_JSON) || Storage.exists(SETTINGS_FILE_JSON_BAK);
-  JsonLoadStatus jsonStatus = loadJsonSettings(SETTINGS_FILE_JSON, false);
+  const bool hasCrossInkSettings =
+      knownCleanPrimary || Storage.exists(SETTINGS_FILE_JSON) || Storage.exists(SETTINGS_FILE_JSON_BAK);
+  JsonLoadStatus jsonStatus = loadJsonSettings(SETTINGS_FILE_JSON, false, knownCleanPrimary);
   // A CrossInk-specific settings file takes precedence even when it is
   // damaged. Falling through would import another firmware's settings.json
   // and replace the user's CrossInk preferences.
@@ -1550,8 +1659,8 @@ CrossPointSettings::FONT_SIZE CrossPointSettings::getEffectiveReaderFontSize() c
 uint8_t CrossPointSettings::getSdFontTargetPointSize() const { return readerFontPointSize; }
 
 bool CrossPointSettings::changeReaderFontSize(const bool larger, const FontSizeStepMode mode) {
-  return changeReaderFontSizeStep(BUILTIN_READER_FONT_SIZES, std::size(BUILTIN_READER_FONT_SIZES), readerFontPointSize,
-                                  larger, mode);
+  return changeReaderFontSizeStep(std::data(BUILTIN_READER_FONT_SIZES), std::size(BUILTIN_READER_FONT_SIZES),
+                                  readerFontPointSize, larger, mode);
 }
 
 int CrossPointSettings::getReaderFontId() const {

@@ -17,6 +17,7 @@
 #include "activities/reader/BookLoadingFeedback.h"
 #include "util/QuickLockTrigger.h"
 #include "util/ScreenshotInfo.h"
+#include "util/SideShortcutRouting.h"
 
 #ifndef portMUX_INITIALIZER_UNLOCKED
 struct portMUX_TYPE {};
@@ -110,6 +111,10 @@ class ActivityManager {
   PendingAction pendingAction = PendingAction::None;
   // Set once What's New has entered this boot, so a dismissal whose save failed doesn't re-show it.
   bool releaseNotesShown = false;
+#if CROSSPOINT_DESSEN_APPS
+  // Never re-enter a third-party launcher's code immediately after crash recovery.
+  bool skipCustomHomeAfterCrash = false;
+#endif
   // Set when an overlay is closed specifically to hand control back to the
   // reader's menu. It must wait until the reader is current again.
   int16_t pendingReaderMenuAction = -1;
@@ -191,7 +196,7 @@ class ActivityManager {
   void replaceActivity(std::unique_ptr<Activity>&& newActivity);
 
   // goTo... functions are convenient wrapper for replaceActivity()
-  void goToFileTransfer(std::string returnBookPath = {});
+  bool goToFileTransfer(std::string returnBookPath = {});
   static void goToCalibreWireless(const std::string& returnBookPath = {});
   static void goToJoinNetworkFileTransfer(const std::string& returnBookPath = {});
   static void goToHotspotFileTransfer(const std::string& returnBookPath = {});
@@ -200,15 +205,15 @@ class ActivityManager {
   void goToNearbyStatsSync();
   bool goToNearbyBookSend(std::string path, bool returnToReader);
   void goToNearbyBookReceive();
-  void goToSettings(bool dismissOnUpSwipe = false, bool openLanguageDownloads = false,
+  bool goToSettings(bool dismissOnUpSwipe = false, bool openLanguageDownloads = false,
                     bool touchscreenRecovery = false);
   void markReleaseNotesShown() { releaseNotesShown = true; }
-  void goToFileBrowser(std::string path = {});
-  void goToLibrary();
-  void goToBrowser();
+  bool goToFileBrowser(std::string path = {});
+  bool goToLibrary();
+  bool goToBrowser();
   bool goToPlugins(bool networkBootReady = false);
   bool goToOpdsServer(uint32_t serverIndex, bool networkBootReady = false);
-  void goToReader(std::string path, bool suppressBackRelease = false, bool allowFastInitialRefresh = false,
+  bool goToReader(std::string path, bool suppressBackRelease = false, bool allowFastInitialRefresh = false,
                   bool cleanImageBaseOnEntry = false, ReaderOpeningNotice notice = ReaderOpeningNotice::Delayed,
                   bool fromBookSelection = false);
   void goToSelectedBook(std::string path);
@@ -220,7 +225,7 @@ class ActivityManager {
   void goToFullScreenMessage(StrId title, StrId message);
   void goToCrashReport();
   void goHome(HomeMenuItem initialMenuItem = HomeMenuItem::NONE,
-              HalDisplay::RefreshMode initialRefreshMode = HalDisplay::FAST_REFRESH);
+              HalDisplay::RefreshMode initialRefreshMode = HalDisplay::FAST_REFRESH, bool forceDefaultHome = false);
 
   // This will move current activity to stack instead of deleting it
   void pushActivity(std::unique_ptr<Activity>&& activity);
@@ -242,6 +247,7 @@ class ActivityManager {
   // The active activity has an open modal that owns all global shortcuts and
   // gestures until it is dismissed.
   bool blocksGlobalInput() const;
+  SideShortcutRouting::Context sideShortcutContext(bool enabled) const;
   const Activity* inputActivity() const { return currentActivity.get(); }
   bool isHomeActivity() const;
   bool canSyncOpenEpubOverUsb() const;
@@ -250,7 +256,7 @@ class ActivityManager {
   bool openReaderSettingsForTouchscreenEscapeHatch();
   bool handleHomeButtonBackOrHome();
   bool openReaderMenuFromShortcut();
-  bool handleShortcutAction(uint8_t action);
+  bool handleShortcutAction(uint8_t action, bool fromTouch = false);
   bool hasActivityNamed(const char* activityName) const;
 #ifdef SIMULATOR
   bool isCurrentActivityNamed(const char* activityName) const;

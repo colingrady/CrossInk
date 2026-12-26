@@ -39,3 +39,24 @@ TEST(SleepWakePolicy, MissingOrWrongSizedFrameIsInvalid) {
   EXPECT_FALSE(SleepWakePolicy::hasValidSavedFrame(/*exists=*/true, kExpectedFrameBytes - 1, kExpectedFrameBytes));
   EXPECT_FALSE(SleepWakePolicy::hasValidSavedFrame(/*exists=*/true, kExpectedFrameBytes + 1, kExpectedFrameBytes));
 }
+
+TEST(SleepWakePolicy, OnlyOrdinarySplashlessReaderWakeCanCombineStateSaves) {
+  using SleepWakePolicy::canCombineSplashRearmWithReaderGuard;
+  EXPECT_TRUE(canCombineSplashRearmWithReaderGuard(true, false, false, false, false, false));
+  EXPECT_FALSE(canCombineSplashRearmWithReaderGuard(false, false, false, false, false, false));  // Home / crash guard
+  EXPECT_FALSE(canCombineSplashRearmWithReaderGuard(true, true, false, false, false, false));    // Pending firmware
+  EXPECT_FALSE(canCombineSplashRearmWithReaderGuard(true, false, true, false, false, false));    // Panic
+  EXPECT_FALSE(canCombineSplashRearmWithReaderGuard(true, false, false, true, false, false));    // Quick Resume
+  EXPECT_FALSE(canCombineSplashRearmWithReaderGuard(true, false, false, false, true, false));    // Frame recovery
+  EXPECT_FALSE(canCombineSplashRearmWithReaderGuard(true, false, false, false, false, true));    // Fading fix
+}
+
+TEST(SleepWakePolicy, EarlyDisplayStartupRequiresNormalVerifiedWake) {
+  using SleepWakePolicy::canOverlapDisplayWithStorage;
+  EXPECT_TRUE(canOverlapDisplayWithStorage(true, false, false, false, false));
+  EXPECT_FALSE(canOverlapDisplayWithStorage(false, false, false, false, false));
+  EXPECT_FALSE(canOverlapDisplayWithStorage(true, true, false, false, false));
+  EXPECT_FALSE(canOverlapDisplayWithStorage(true, false, true, false, false));
+  EXPECT_FALSE(canOverlapDisplayWithStorage(true, false, false, true, false));
+  EXPECT_FALSE(canOverlapDisplayWithStorage(true, false, false, false, true));
+}

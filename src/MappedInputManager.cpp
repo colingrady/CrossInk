@@ -54,24 +54,26 @@ bool shouldSwapSideButtonsForLayout(const GfxRenderer::Orientation orientation, 
 bool shouldSwapReaderSideButtons(const bool readerMode, const HalGPIO& gpio) {
   if (!readerMode || !SETTINGS.sideButtonOrientationAware) return false;
   const auto orientation = static_cast<GfxRenderer::Orientation>(SETTINGS.orientation);
-  if (deviceSupportsPageTurnDirections(gpio)) {
-    return shouldSwapSideButtonsForLayout(orientation, deviceUsesHorizontalSideButtonsForMenus(gpio));
-  }
-  return orientation != GfxRenderer::Portrait;
+  return shouldSwapSideButtonsForLayout(orientation, deviceUsesHorizontalSideButtonsForMenus(gpio));
 }
 
-bool shouldSwapReaderFrontNavButtons(const CrossPointSettings::FRONT_BUTTON_ORIENTATION_AWARE orientationMode,
-                                     const HalGPIO& gpio) {
+bool shouldSwapReaderFrontNavButtons(const CrossPointSettings::FRONT_BUTTON_ORIENTATION_AWARE orientationMode) {
   if (orientationMode == CrossPointSettings::FRONT_ORIENTATION_AWARE_OFF) {
     return false;
   }
-  return (!deviceSupportsPageTurnDirections(gpio) && SETTINGS.orientation == CrossPointSettings::LANDSCAPE_CW) ||
-         SETTINGS.orientation == CrossPointSettings::LANDSCAPE_CCW ||
+  return SETTINGS.orientation == CrossPointSettings::LANDSCAPE_CCW ||
          (orientationMode == CrossPointSettings::FRONT_ORIENTATION_AWARE_NAV_BUTTONS &&
           SETTINGS.orientation == CrossPointSettings::INVERTED);
 }
 
 ButtonIndex invertFrontButtonPosition(const ButtonIndex button) {
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    // The bezel pair reverses physically; auxiliary Confirm and Home are not
+    // part of that row. In particular never rotate a key into the absent Back slot.
+    if (button == HalGPIO::BTN_LEFT) return HalGPIO::BTN_RIGHT;
+    if (button == HalGPIO::BTN_RIGHT) return HalGPIO::BTN_LEFT;
+    return button;
+  }
   switch (button) {
     case HalGPIO::BTN_BACK:
       return HalGPIO::BTN_RIGHT;
@@ -87,8 +89,7 @@ ButtonIndex invertFrontButtonPosition(const ButtonIndex button) {
 }
 
 ButtonIndex mapFrontButtonForReaderOrientation(const ButtonIndex button, const ButtonIndex leftButton,
-                                               const ButtonIndex rightButton, const bool readerMode,
-                                               const HalGPIO& gpio) {
+                                               const ButtonIndex rightButton, const bool readerMode) {
   if (!readerMode) {
     return button;
   }
@@ -101,7 +102,7 @@ ButtonIndex mapFrontButtonForReaderOrientation(const ButtonIndex button, const B
     return invertFrontButtonPosition(button);
   }
 
-  if (shouldSwapReaderFrontNavButtons(orientationMode, gpio)) {
+  if (shouldSwapReaderFrontNavButtons(orientationMode)) {
     if (button == leftButton) {
       return rightButton;
     }
@@ -259,7 +260,9 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
     case Button::Confirm:
     case Button::Left:
     case Button::Right:
-      return frontButton != kNoButton && !(suppressedFrontReleases & (1u << frontButton)) && (gpio.*fn)(frontButton);
+      return frontButton != kNoButton &&
+             !(deviceUsesMetalioFrontButtons() && sideShortcutClaimed && frontButton == HalGPIO::BTN_CONFIRM) &&
+             !(suppressedFrontReleases & (1u << frontButton)) && (gpio.*fn)(frontButton);
     case Button::Up:
       // Menu directions follow physical placement; page turns retain the reader preference.
       return sideEvent(mappedSideButtonFor(Button::Up));
@@ -280,14 +283,24 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
 }
 
 uint8_t MappedInputManager::mappedFrontButtonFor(const Button button) const {
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    if (button == Button::Back) return kNoButton;
+  }
   const bool useReaderMapping = readerMode && SETTINGS.readerFrontButtonsEnabled;
   const ButtonIndex btnBack = useReaderMapping ? SETTINGS.readerFrontButtonBack : SETTINGS.frontButtonBack;
   const ButtonIndex btnConfirm = useReaderMapping ? SETTINGS.readerFrontButtonConfirm : SETTINGS.frontButtonConfirm;
-  const ButtonIndex btnLeft = useReaderMapping ? SETTINGS.readerFrontButtonLeft : SETTINGS.frontButtonLeft;
-  const ButtonIndex btnRight = useReaderMapping ? SETTINGS.readerFrontButtonRight : SETTINGS.frontButtonRight;
+  const uint8_t context = navigationContext.load(std::memory_order_relaxed);
+  // Metalio's direct reader shortcuts start from the physical bezel pair.
+  // Keep existing navigation mappings in menus.
+  const bool directReaderShortcuts = deviceUsesMetalioFrontButtons() && readerMode && !(context & MENU_MODE);
+  const ButtonIndex btnLeft = directReaderShortcuts
+                                  ? HalGPIO::BTN_LEFT
+                                  : (useReaderMapping ? SETTINGS.readerFrontButtonLeft : SETTINGS.frontButtonLeft);
+  const ButtonIndex btnRight = directReaderShortcuts
+                                   ? HalGPIO::BTN_RIGHT
+                                   : (useReaderMapping ? SETTINGS.readerFrontButtonRight : SETTINGS.frontButtonRight);
   // In CCW landscape the right end of the front row is the upper end.
   // In inverted portrait it is the left end. Keep Back/Confirm in their configured slots.
-  const uint8_t context = navigationContext.load(std::memory_order_relaxed);
   if (context & MENU_MODE) {
     const bool swap = shouldSwapMenuFrontButtons(static_cast<GfxRenderer::Orientation>(context & (MENU_MODE - 1)));
     switch (button) {
@@ -303,10 +316,10 @@ uint8_t MappedInputManager::mappedFrontButtonFor(const Button button) const {
         return kNoButton;
     }
   }
-  const ButtonIndex mappedBack = mapFrontButtonForReaderOrientation(btnBack, btnLeft, btnRight, readerMode, gpio);
-  const ButtonIndex mappedConfirm = mapFrontButtonForReaderOrientation(btnConfirm, btnLeft, btnRight, readerMode, gpio);
-  const ButtonIndex mappedLeft = mapFrontButtonForReaderOrientation(btnLeft, btnLeft, btnRight, readerMode, gpio);
-  const ButtonIndex mappedRight = mapFrontButtonForReaderOrientation(btnRight, btnLeft, btnRight, readerMode, gpio);
+  const ButtonIndex mappedBack = mapFrontButtonForReaderOrientation(btnBack, btnLeft, btnRight, readerMode);
+  const ButtonIndex mappedConfirm = mapFrontButtonForReaderOrientation(btnConfirm, btnLeft, btnRight, readerMode);
+  const ButtonIndex mappedLeft = mapFrontButtonForReaderOrientation(btnLeft, btnLeft, btnRight, readerMode);
+  const ButtonIndex mappedRight = mapFrontButtonForReaderOrientation(btnRight, btnLeft, btnRight, readerMode);
 
   switch (button) {
     case Button::Back:
@@ -324,6 +337,11 @@ uint8_t MappedInputManager::mappedFrontButtonFor(const Button button) const {
 
 bool MappedInputManager::shouldUsePowerAsConfirmFallback() const { return !readerMode || powerAsConfirmInReaderMode; }
 
+uint8_t MappedInputManager::readerFrontDoubleAction(const Button button) const {
+  return mappedFrontButtonFor(button) == HalGPIO::BTN_LEFT ? SETTINGS.frontButtonLeftDouble
+                                                           : SETTINGS.frontButtonRightDouble;
+}
+
 uint8_t MappedInputManager::readerNavigationLongAction(const Button button) const {
   // Actions belong to the physical key assigned in portrait, not the
   // rotated navigation direction. Short presses still use the active mapping.
@@ -331,6 +349,10 @@ uint8_t MappedInputManager::readerNavigationLongAction(const Button button) cons
     return mappedSideButtonFor(button) == HalGPIO::BTN_UP ? SETTINGS.sideButtonUpLong : SETTINGS.sideButtonDownLong;
   }
   if (button != Button::Left && button != Button::Right) return CrossPointSettings::IGNORE;
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    return mappedFrontButtonFor(button) == HalGPIO::BTN_LEFT ? SETTINGS.frontButtonLeftLong
+                                                             : SETTINGS.frontButtonRightLong;
+  }
   // All Buttons can exchange the navigation pair with Back/Confirm when upside down.
   // Keep existing behavior there rather than overriding their separate reader holds.
   if (readerMode && SETTINGS.frontButtonOrientationAware == CrossPointSettings::FRONT_ORIENTATION_AWARE_ALL_BUTTONS &&
@@ -356,7 +378,7 @@ uint8_t MappedInputManager::readerPageTurnAction(const Button button, const uint
   };
   if ((originalAction != previous && originalAction != next) || !readerMode ||
       SETTINGS.orientation == CrossPointSettings::PORTRAIT ||
-      (navigationContext.load(std::memory_order_relaxed) & MENU_MODE) || !deviceSupportsPageTurnDirections(gpio)) {
+      (navigationContext.load(std::memory_order_relaxed) & MENU_MODE)) {
     return originalAction;
   }
 
@@ -376,6 +398,12 @@ uint8_t MappedInputManager::readerPageTurnAction(const Button button, const uint
       return originalAction;
     }
 
+    if constexpr (deviceUsesMetalioFrontButtons()) {
+      if (!isOpposingPagePair(SETTINGS.frontButtonLeftShort, SETTINGS.frontButtonRightShort)) {
+        return originalAction;
+      }
+    }
+
     const auto physicalLeft = mappedFrontButtonFor(Button::Left);
     const auto physicalRight = mappedFrontButtonFor(Button::Right);
     if (physicalLeft == physicalRight || physicalLeft > HalGPIO::BTN_RIGHT || physicalRight > HalGPIO::BTN_RIGHT) {
@@ -385,16 +413,21 @@ uint8_t MappedInputManager::readerPageTurnAction(const Button button, const uint
     const auto physical = logicalLeft ? physicalLeft : physicalRight;
     // The Xteink front keys are indexed in their physical portrait order.
     portrait = logicalLeft == (physicalLeft < physicalRight) ? Left : Right;
-    const auto originalLeft =
-        SETTINGS.readerFrontButtonsEnabled ? SETTINGS.readerFrontButtonLeft : SETTINGS.frontButtonLeft;
-    const auto originalRight =
-        SETTINGS.readerFrontButtonsEnabled ? SETTINGS.readerFrontButtonRight : SETTINGS.frontButtonRight;
-    if (physical == originalLeft)
-      physicalAssignment = previous;
-    else if (physical == originalRight)
-      physicalAssignment = next;
-    // All Buttons can move the page controls into the Back/Confirm slots in
-    // inverted portrait. There is no physical page assignment to reuse there.
+    if constexpr (deviceUsesMetalioFrontButtons()) {
+      physicalAssignment =
+          physical == HalGPIO::BTN_LEFT ? SETTINGS.frontButtonLeftShort : SETTINGS.frontButtonRightShort;
+    } else {
+      const auto originalLeft =
+          SETTINGS.readerFrontButtonsEnabled ? SETTINGS.readerFrontButtonLeft : SETTINGS.frontButtonLeft;
+      const auto originalRight =
+          SETTINGS.readerFrontButtonsEnabled ? SETTINGS.readerFrontButtonRight : SETTINGS.frontButtonRight;
+      if (physical == originalLeft)
+        physicalAssignment = previous;
+      else if (physical == originalRight)
+        physicalAssignment = next;
+      // All Buttons can move the page controls into the Back/Confirm slots in
+      // inverted portrait. There is no physical page assignment to reuse there.
+    }
   } else {
     return originalAction;
   }
@@ -979,20 +1012,15 @@ bool MappedInputManager::wasReaderLightPanelGesture() const { return wasSwipe() 
 
 bool MappedInputManager::wasHomeGesture() const {
   if (!hasHomeKeyHardware()) return wasBottomEdgeUpSwipe();
-  if (isHomeButtonLockedInReader()) {
-    clearDeferredHomeGesture();
-    return false;
-  }
+  if (isHomeButtonLockedInReader()) return false;
   if (SETTINGS.homeButtonTapAction != CrossPointSettings::HOME_BUTTON_BACK_HOME) return false;
   // A swipe starting on the lower bezel can also report a short capacitive Home
   // tap on the X4 Pro. The screen gesture belongs to the active list/reader, so
   // give it priority over the global Home route for this release frame.
   if (wasSwipe() != SwipeDir::None) return false;
-  if (deferredHomeGesture) {
-    deferredHomeGesture = false;
-    return true;
-  }
-#ifdef SIMULATOR
+#if defined(SIMULATOR_DEVICE_METALIO_EINK4_PLUS)
+  return gpio.wasHomeKeyTapped() || simulatorHomeKeyInput.wasTapped();
+#elif defined(SIMULATOR)
   return simulatorHomeKeyInput.wasTapped();
 #else
   return gpio.wasHomeKeyTapped();
@@ -1003,7 +1031,9 @@ bool MappedInputManager::wasReaderMenuHold() const {
   if (!hasHomeKeyHardware()) return false;
   if (isHomeButtonLockedInReader()) return false;
   if (SETTINGS.homeButtonLongPressAction != CrossPointSettings::HOME_BUTTON_READER_MENU) return false;
-#ifdef SIMULATOR
+#if defined(SIMULATOR_DEVICE_METALIO_EINK4_PLUS)
+  return gpio.wasHomeKeyLongPressed() || simulatorHomeKeyInput.wasLongPressed();
+#elif defined(SIMULATOR)
   return simulatorHomeKeyInput.wasLongPressed();
 #else
   return gpio.wasHomeKeyLongPressed();
@@ -1052,7 +1082,20 @@ bool MappedInputManager::wasPressed(const Button button) const {
          (frontButton != kNoButton && wasFrontButtonHintTouchedDown(frontButton));
 }
 
+bool MappedInputManager::isCapacitiveFrontEdge(const Button button, const bool released) const {
+  if constexpr (!deviceUsesMetalioFrontButtons()) return false;
+  if (hasInjectedRelease(button)) return false;
+  const auto physical = mappedFrontButtonFor(button);
+  if (physical != HalGPIO::BTN_LEFT && physical != HalGPIO::BTN_RIGHT) return false;
+#ifdef SIMULATOR
+  if (suppressedSimulatedFrontReleases & (1u << static_cast<uint8_t>(button))) return false;
+  if (released ? simulatorReleased[buttonIndex(button)] : simulatorPressed[buttonIndex(button)]) return true;
+#endif
+  return mapButton(button, released ? &HalGPIO::wasReleased : &HalGPIO::wasPressed);
+}
+
 bool MappedInputManager::wasReleased(const Button button) const {
+  if (deviceUsesMetalioFrontButtons() && button == Button::Confirm && sideShortcutReplaySelect) return true;
   if (injectedReleases[static_cast<size_t>(button)]) {
     return true;
   }
@@ -1361,6 +1404,13 @@ MappedInputManager::Labels MappedInputManager::mapLabels(const Label back, const
 }
 
 int MappedInputManager::getPressedFrontButton() const {
+#ifdef SIMULATOR
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    if (simulatorPressed[buttonIndex(Button::Confirm)]) return HalGPIO::BTN_CONFIRM;
+    if (simulatorPressed[buttonIndex(Button::Left)]) return HalGPIO::BTN_LEFT;
+    if (simulatorPressed[buttonIndex(Button::Right)]) return HalGPIO::BTN_RIGHT;
+  }
+#endif
   // Scan the raw front buttons in hardware order.
   // This bypasses remapping so the remap activity can capture physical presses.
   if (gpio.wasPressed(HalGPIO::BTN_BACK)) {
@@ -1376,6 +1426,7 @@ int MappedInputManager::getPressedFrontButton() const {
     return HalGPIO::BTN_RIGHT;
   }
 #if CROSSINK_APP_CAP_TOUCH
+  if constexpr (deviceUsesMetalioFrontButtons()) return -1;
   int id = -1;
   if (wasRegistryTargetTouchedDown(TouchRegistry::Kind::Button, id) && id >= HalGPIO::BTN_BACK &&
       id <= HalGPIO::BTN_RIGHT) {
@@ -1385,13 +1436,17 @@ int MappedInputManager::getPressedFrontButton() const {
   return -1;
 }
 
+bool MappedInputManager::wasSideShortcutSelectReleased() const {
+  return deviceUsesMetalioFrontButtons() && !sideShortcutClaimed && gpio.wasReleased(HalGPIO::BTN_CONFIRM);
+}
+
 int MappedInputManager::getReleasedFrontButton() const {
   // Scan the raw front buttons in hardware order.
   // This bypasses remapping for screens whose labels are fixed to physical slots.
   if (gpio.wasReleased(HalGPIO::BTN_BACK)) {
     return HalGPIO::BTN_BACK;
   }
-  if (gpio.wasReleased(HalGPIO::BTN_CONFIRM)) {
+  if (!(deviceUsesMetalioFrontButtons() && sideShortcutClaimed) && gpio.wasReleased(HalGPIO::BTN_CONFIRM)) {
     return HalGPIO::BTN_CONFIRM;
   }
   if (gpio.wasReleased(HalGPIO::BTN_LEFT)) {

@@ -5,20 +5,26 @@
 - **Sync Books** now also fetches up to five recent remote EPUB positions, including books you have not opened on this reader yet. Open a matching book later, even offline, to choose whether to continue from the remote position (Discussion #1047).
 - Set up to two custom HTTP headers per OPDS server for catalogs protected by services like Cloudflare Access (adapted from CrossPoint #3016).
 - Use **Settings > System > Advanced > SD Debug Logging** to collect CrossInk logs on the SD card without USB serial. Recording stops after 30 minutes of awake use or when the log reaches its size limit.
+- **Support for Metalio 4 Plus (ESP32-S31).** Includes native grayscale interface and sleep covers, high-density layouts, haptics, and customizable front and side button shortcuts.
+- Choose which directions mean Previous and Next when rotating with Orientation Aware in **Page Turn Directions** under the Orientation Aware setting for Side Buttons or Front Buttons (where available).
 - Choose a separator for the top or bottom reader status bar without centering its items ([Discussion #1023](https://github.com/uxjulia/CrossInk/discussions/1023)).
 - Assign a Double-Press shortcut to the power button or either side button. Existing assignments and wake behavior stay unchanged until you opt in.
-- Choose which directions mean Previous and Next when rotating on the X3 and X4 family. Find **Page Turn Directions** below **Orientation Aware** in Front Buttons or Side Buttons.
 - Turn on **Auto-fit Line Spacing** under **Settings > Reader > Font Options** to fill small gaps at the bottom of full EPUB and TXT pages, including illustrated EPUB pages, without changing pagination. Override it for individual books from the EPUB reader’s **Font** menu or the TXT reader’s setting (press Confirm or hold the center of the page).
 - Sync offline EPUB and XTC reading progress by date so compatible CrossPoint Sync servers can estimate print pages for each day ([CrossPoint Sync #89](https://github.com/crosspoint-reader/crosspoint-sync/discussions/89)).
 - Assign **Rotate Page CCW** or **Rotate Page CW** to reader shortcuts, including Quick Actions, button presses and chords, and touch gestures ([Discussion #1032](https://github.com/uxjulia/CrossInk/discussions/1032)).
 - Adjust **Long-Press Duration** and **Double-Press Threshold** under **Settings > System > Advanced**. Defaults preserve existing button timings.
+- Install Dessen apps on the SD card and choose a custom Home launcher under **Settings > Display > Home Launcher**. The built-in Home remains the default and fallback (adapted from CrossPoint #4559).
+- Use **More > Search Book** in an EPUB to find words or phrases, preview matches, and return to your original page. You can also assign **Search Book** to buttons, gestures, or Quick Actions. Adapted from [bisbille and thefamousmoe](https://github.com/uxjulia/CrossInk/discussions/1010#discussioncomment-20703082).
+- Zoom and pan EPUB illustrations up to 4× with buttons or touch. **Zoom Image** appears first under **More** when the page has a zoomable illustration, and can also be assigned to Quick Actions or a shortcut. Adapted from [TatsukiJane’s touch viewer](https://github.com/uxjulia/CrossInk/discussions/1027) and [Dustan Holland’s CrossMoe](https://github.com/thefamousmoe/CrossMoe/tree/v1.3.0-rc.1).
+- Dessen apps can show your current and best reading streaks and the last four weeks of daily reading time on this device.
 
 ### Changed
 
+- Incremental EPUB indexing is now the default on all readers. Full Section remains available on devices without PSRAM.
 - Render EPUB and BMP images faster on ESP32-S3 readers, including when decoding images for the first time (adapted from CrossPoint #4575).
 - Use the screen's measured gray levels for unfiltered book covers and custom sleep images where supported (adapted from CrossPoint #4774).
 - Reduce screen flicker during font and plugin downloads, Calibre transfers, and firmware updates by refreshing only the changing area on supported displays (adapted from CrossPoint #4799).
-- Prepare the next EPUB text page during screen refresh on supported X4 Pro, X4 Classic, and EEGO A4 panels (adapted from CrossPoint #4518).
+- Speed up EPUB page turns on supported X4 Pro, X4 Classic, and EEGO A4 panels by preparing the next text page during refresh and reusing it without another SD card read when memory allows (adapted from CrossPoint #4518).
 - Show the part name next to nested EPUB chapter titles in the Frontlight drawer.
 - On touch readers, outline the available targets in the EPUB Footnotes picker so it is clear where to tap (adapted from CrossPoint #4842).
 - On readers with PSRAM, reopen long EPUB chapters and return to your place sooner after changing fonts or spacing. Text stays in place while page counts update, and the status bars show estimates until pagination finishes.
@@ -27,14 +33,20 @@
 - Start reading TXT files while the remaining pages are counted. TXT and XTC readers prepare sleep covers and update Recents after opening.
 - When a dictionary lookup misses, automatically look for alternative forms and label the match ([#1038](https://github.com/uxjulia/CrossInk/issues/1038)).
 - Reduce firmware size by sharing menu setup and removing unused UI styling code (adapted from CrossPoint #4916).
+- Reduce memory retained when displaying book and chapter progress in the reader (adapted from CrossPoint #4954).
+- Lay out and draw EPUB text faster with scalable fonts on PSRAM readers, especially pages with mixed regular, bold and italic text (adapted from [Discussion #1057](https://github.com/uxjulia/CrossInk/discussions/1057) and [#1059](https://github.com/uxjulia/CrossInk/discussions/1059)).
+- Open large EPUBs and load chapters with fewer SD card operations, reusing the ZIP file list on readers with PSRAM and buffering metadata on all readers (adapted from [Discussions #1058](https://github.com/uxjulia/CrossInk/discussions/1058), [#1060](https://github.com/uxjulia/CrossInk/discussions/1060), and [#1061](https://github.com/uxjulia/CrossInk/discussions/1061)).
 
 ### Fixed
 
+- Keep unrelated authors with similar names separate in the Library, including Cyrillic names (#1055).
+- Give longer translated button labels more room in the Lyra themes (adapted from CrossPoint #4956).
+- Enable charging on BOOX Picco units equipped with the AW32001 charger (#1051, FreeInk SDK #287).
 - Resolve incoming EPUB reading positions through the same XHTML parser used for outgoing sync, including nested text and direct body text (adapted from CrossPoint #4897).
 - Include enclosed characters such as ㈱, ㉑, and ㋐ when converting CJK SD fonts from a source font that has them (adapted from CrossPoint #4906).
 - Keep the generated `My Clippings.txt` off Cover Grid Home. It can still be opened from Browse Files.
 - Smooth the edges of small caps in EPUBs when text anti-aliasing is on.
-- Keep EPUB styles from leaking between chapters so **Ignore Body Font** uses your chosen font for body text.
+- Keep EPUB styles from leaking between chapters while honoring local stylesheet imports, so **Ignore Body Font** uses your chosen font for body text.
 - Render progressive JPEG illustrations with more detail in EPUBs on readers with PSRAM (#1017).
 - Keep the highlight visible when navigating or wrapping around scrolling option lists with buttons.
 - On X3, X4, X4 Classic, and X4 Pro, keep orientation-aware page-turn buttons consistent in both landscape directions (#1016).
@@ -57,6 +69,9 @@
 - Avoid invalid pixel reads when upscaling JPEG illustrations in EPUBs (adapted from CrossPoint #4822).
 - Keep interrupted EPUB, TXT, and XTC cover generation from leaving incomplete cached covers (adapted from CrossPoint #4926).
 - Open folders on the first press when choosing a folder for **Prepare Books While Charging**.
+- Keep Bengali conjuncts and other Indic letter combinations together more reliably on X3 and X4 when memory is low, including in long paragraphs.
+- Hide side-button hints in landscape on the keyboard and in the folder picker.
+- Preserve intentional Unicode spacing, hyphenation, and publisher styles while removing unused CSS when optimizing EPUBs through File Transfer.
 
 ## [v2.1.0] - 2026-12-22
 

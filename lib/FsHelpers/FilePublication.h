@@ -103,10 +103,33 @@ inline bool isSafeDestination(const char* path) {
   return hasSegment && !(inCrosspoint && depth == 1);
 }
 
+// Boot-only hints collected from the existing full parent-directory scan. The
+// caller may use them before background work starts, but only if recovery
+// positively inspected the directory and left it unchanged.
+struct BootFileHints {
+  bool cleanSettingsPrimary = false;
+  bool noPluginJournal = false;
+};
+
+struct BootFileInventory {
+  bool settingsPrimary = false;
+  bool settingsSidecar = false;
+  bool pluginJournal = false;
+
+  void observe(const char* name, const HalFile& entry) {
+    if (strcasecmp(name, "crossink-settings.json") == 0) settingsPrimary = !entry.isDirectory();
+    if (strcasecmp(name, "crossink-settings.json.bak") == 0 || strcasecmp(name, "crossink-settings.json.tmp") == 0)
+      settingsSidecar = true;
+    if (strcasecmp(name, "plugin-install.txt") == 0 || strcasecmp(name, "plugin-install.txt.old") == 0)
+      pluginJournal = true;
+  }
+};
+
 // `exists()` returns false both for a missing name and for a failed volume
 // lookup. Recovery must distinguish those cases before it removes its journal.
 // Directory iteration exposes read and allocation failures through HalFile.
-inline bool directoryContains(const char* path, const char* name, bool& contains) {
+inline bool directoryContains(const char* path, const char* name, bool& contains,
+                              BootFileInventory* inventory = nullptr) {
   contains = false;
   HalFile directory = Storage.open(path);
   if (!directory) return false;
@@ -125,6 +148,7 @@ inline bool directoryContains(const char* path, const char* name, bool& contains
     char shortName[32] = {};
     const char* entryName = nullptr;
     const bool hasName = readEntryName(entry, shortName, sizeof(shortName), entryName);
+    if (hasName && inventory) inventory->observe(entryName, entry);
     const bool closed = entry.close();
     if (!hasName || !closed) {
       ok = false;
@@ -138,7 +162,16 @@ inline bool directoryContains(const char* path, const char* name, bool& contains
   return directory.close() && ok;
 }
 
-inline bool readTransactionEntries(HalFile& directory, bool& journal, bool& backup) {
+struct BootRecoveryState {
+  bool crosspointDirectoryExists = true;
+  bool transferDirectoryExists = false;
+  bool journal = false;
+  bool httpStage = false;
+  bool wsStage = false;
+  bool davStage = false;
+};
+
+inline bool readTransactionEntries(HalFile& directory, bool& journal, bool& backup, BootRecoveryState* boot) {
   journal = false;
   backup = false;
   bool ok = true;
@@ -158,7 +191,13 @@ inline bool readTransactionEntries(HalFile& directory, bool& journal, bool& back
     }
     journal = journal || strcasecmp(entryName, "destination") == 0;
     backup = backup || strcasecmp(entryName, "previous") == 0;
-    if (journal && backup) break;
+    if (boot) {
+      boot->httpStage = boot->httpStage || strcasecmp(entryName, "http") == 0;
+      boot->wsStage = boot->wsStage || strcasecmp(entryName, "ws") == 0;
+      boot->davStage = boot->davStage || strcasecmp(entryName, "dav") == 0;
+    } else if (journal && backup) {
+      break;
+    }
   }
   return directory.close() && ok;
 }
@@ -174,14 +213,18 @@ inline bool stagePath(const std::string& destination, const char* kind, std::str
   return prepare() && Storage.ensureDirectoryExists(staged.substr(0, staged.rfind('/')).c_str());
 }
 
-inline bool recoverLocked() {
+inline bool recoverLocked(BootRecoveryState* boot = nullptr) {
   bool journalExists = false;
   bool backupExists = false;
   HalFile transferDirectory = Storage.open(DIRECTORY);
   if (transferDirectory && transferDirectory.isDirectory()) {
-    if (!readTransactionEntries(transferDirectory, journalExists, backupExists)) {
+    if (!readTransactionEntries(transferDirectory, journalExists, backupExists, boot)) {
       LOG_ERR("XFER", "Could not inspect interrupted transfer state");
       return false;
+    }
+    if (boot) {
+      boot->transferDirectoryExists = true;
+      boot->journal = journalExists;
     }
   } else {
     if (transferDirectory) transferDirectory.close();
@@ -192,7 +235,10 @@ inline bool recoverLocked() {
         LOG_ERR("XFER", "Could not inspect interrupted transfer state");
         return false;
       }
-      if (!crosspointExists) return true;
+      if (!crosspointExists) {
+        if (boot) boot->crosspointDirectoryExists = false;
+        return true;
+      }
       LOG_ERR("XFER", "Could not inspect interrupted transfer state");
       return false;
     }
@@ -228,21 +274,49 @@ inline bool recoverLocked() {
   return Storage.remove(JOURNAL);
 }
 
-inline bool removeStageIfPresent(const char* path) {
+inline bool removeStage(const char* path) {
   HalFile stage = Storage.open(path);
-  if (!stage) return true;
+  if (!stage) {
+    LOG_ERR("XFER", "Could not open interrupted transfer stage %s", path);
+    return false;
+  }
   const bool regularFile = !stage.isDirectory();
   const bool closed = stage.close();
-  if (!regularFile || !closed || !Storage.remove(path)) return false;
+  if (!regularFile || !closed || !Storage.remove(path)) {
+    LOG_ERR("XFER", "Could not remove interrupted transfer stage %s", path);
+    return false;
+  }
   return true;
 }
 
-inline bool recoverAtBoot() {
+inline bool recoverAtBoot(BootFileHints* hints = nullptr) {
   std::lock_guard<std::mutex> lock(publicationMutex);
-  if (!recoverLocked()) return false;
+  if (hints) *hints = {};
+  BootRecoveryState boot;
+  if (!recoverLocked(&boot)) return false;
 
-  const bool cleaned = removeStageIfPresent(HTTP_STAGE) && removeStageIfPresent(WS_STAGE) &&
-                       removeStageIfPresent(DAV_STAGE) && removeStageIfPresent(USB_SERIAL_STAGE);
+  // The USB serial stage predates xfer and lives in its parent. Confirm its
+  // absence by directory iteration, not a potentially failed file open.
+  bool usbStage = false;
+  BootFileInventory inventory;
+  const bool inspectedUsb = !boot.crosspointDirectoryExists ||
+                            directoryContains("/.crosspoint", "usb-upload.tmp", usbStage, hints ? &inventory : nullptr);
+  if (!inspectedUsb) LOG_ERR("XFER", "Could not inspect interrupted USB transfer stage");
+  // Only the positively inspected, unchanged filesystem can skip preparation
+  // and the volume sync. Newly created directories and actual recovery must
+  // still be persisted, and an inspection failure must never look successful.
+  if (boot.transferDirectoryExists && !boot.journal && !boot.httpStage && !boot.wsStage && !boot.davStage &&
+      inspectedUsb && !usbStage) {
+    if (hints && boot.crosspointDirectoryExists) {
+      hints->cleanSettingsPrimary = inventory.settingsPrimary && !inventory.settingsSidecar;
+      hints->noPluginJournal = !inventory.pluginJournal;
+    }
+    return true;
+  }
+
+  const bool cleaned = (!boot.httpStage || removeStage(HTTP_STAGE)) && (!boot.wsStage || removeStage(WS_STAGE)) &&
+                       (!boot.davStage || removeStage(DAV_STAGE)) && inspectedUsb &&
+                       (!usbStage || removeStage(USB_SERIAL_STAGE));
   const bool prepared = prepare();
 #ifndef SIMULATOR
   const bool synced = Storage.syncFilesystem();

@@ -30,12 +30,12 @@ namespace {
 constexpr uint32_t SECTION_CACHE_MAGIC = 0x535843FF;  // bytes: 0xFF, "CXS"
 
 // Skip 134 (0x86), used for suspended sections during ornament testing.
-constexpr uint8_t SECTION_FILE_VERSION = 138;
+constexpr uint8_t SECTION_FILE_VERSION = 139;
 // Suspended incremental build: valid pages plus LUTs and a parse-watermark trailer.
 // Change this with layout or payload changes so stale partial pages cannot resume
 // under a different layout contract.
 // Both parent branches used 0xA4 for different payloads.
-constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xA5;
+constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xA6;
 constexpr uint32_t SHAPING_STAMP_MAGIC = 0x31524853;  // "SHR1"
 constexpr uint32_t SHAPING_STAMP_BYTES = 7 * sizeof(uint32_t);
 
@@ -147,6 +147,8 @@ class CancellableSectionHtmlOutput final : public Print {
 void prepareSectionZipInflate(GfxRenderer& renderer, const int fontId) {
   const auto required = InflateStream::requiredInternalStorageSize(true);
   if (ESP.getMaxAllocHeap() >= required || !renderer.isSdCardFont(fontId)) return;
+  ComplexShaper::releaseCache();
+  if (ESP.getMaxAllocHeap() >= required) return;
   renderer.releaseSdCardFontBitmapsForLowMemory(fontId);
   if (ESP.getMaxAllocHeap() < required) renderer.releaseSdCardFontForLowMemory(fontId);
 }
@@ -1113,6 +1115,7 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
     } else {
       visitor.setRuled(spec.ruled);
       visitor.setAutoFitLineSpacing(spec.autoFitLineSpacing);
+      visitor.setPaginateNavigationLinks(buildOptions.paginateNavigationLinks);
       visitor.setPublisherFonts(spec.publisherFonts);
       success = visitor.beginParse();
     }
@@ -1626,6 +1629,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const SectionBuildOptions
   buildSetupTransferred = true;
   build_->parser->setRuled(spec.ruled);
   build_->parser->setAutoFitLineSpacing(spec.autoFitLineSpacing);
+  build_->parser->setPaginateNavigationLinks(buildOptions.paginateNavigationLinks);
   build_->parser->setPublisherFonts(spec.publisherFonts);
   build_->parser->setTrackMalformedInputCrc(previousCacheCandidate);
   build_->parser->setDeferAdvancePrewarm(buildOptions.deferAdvancePrewarm);
@@ -2210,7 +2214,7 @@ std::unique_ptr<Page> Section::loadPageDuringBuild(const int page) {
 // Read a page from the committed file at filePath (finalized section or partial from a
 // previous session). Uses a local handle so it is safe while a build holds the member
 // `file` open on the tmp .bin.
-std::unique_ptr<Page> Section::loadPageAt(const int page) const {
+std::unique_ptr<Page> Section::loadPageAt(const int page, const bool preferPsramText) const {
   HalFile f;
   if (!Storage.openFileForRead("SCT", filePath, f)) {
     return nullptr;
@@ -2229,11 +2233,11 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
     return nullptr;
   }
 
-  return Page::deserialize(f);
+  return Page::deserialize(f, preferPsramText);
   // No f.close() needed -- DESTRUCTOR_CLOSES_FILE=1 handles it at scope exit
 }
 
-std::unique_ptr<Page> Section::loadPage(const int page) {
+std::unique_ptr<Page> Section::loadPage(const int page, const bool preferPsramText) {
   if (page < 0) {
     return nullptr;
   }
@@ -2246,7 +2250,7 @@ std::unique_ptr<Page> Section::loadPage(const int page) {
   if (page >= onDisk) {
     return nullptr;
   }
-  return loadPageAt(page);
+  return loadPageAt(page, preferPsramText);
 }
 
 std::unique_ptr<Page> Section::loadPageFromSectionFile() { return loadPage(currentPage); }

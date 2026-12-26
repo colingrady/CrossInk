@@ -54,14 +54,19 @@ HalDisplay::~HalDisplay() {}
 void HalDisplay::imageGrayLevels(uint8_t (&levels)[4]) const { readPanelGrayLevels(einkDisplay, levels); }
 
 void HalDisplay::startBegin() {
-#if !defined(SIMULATOR) && FREEINK_DEVICE_X4PRO
-  if (hardwareReady || beginDone) return;
+#if !defined(SIMULATOR) && FREEINK_SD_SDMMC && (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC)
+  // A second call may occur while the earlier worker is still writing
+  // hardwareReady. Check the main-task-owned join handle first.
+  if (beginDone || hardwareReady) return;
   beginDone = xSemaphoreCreateBinaryStatic(&beginDoneStorage);
   // Initialization uses a temporary 6 KiB stack; it is returned before rendering.
   if (xTaskCreate(
           [](void* context) {
             auto* self = static_cast<HalDisplay*>(context);
-            self->beginHardware();
+            // SDMMC is physically separate from the panel SPI bus. Only this
+            // boot worker can access the display before begin() joins it.
+            // Retain the SPI lock for normal display operations and all shared-bus boards.
+            self->beginHardwareOnIndependentBus();
             xSemaphoreGive(self->beginDone);
             vTaskDelete(nullptr);
           },
@@ -74,6 +79,10 @@ void HalDisplay::startBegin() {
 
 void HalDisplay::beginHardware() {
   HalSpiBus::Lock spiLock;
+  beginHardwareOnIndependentBus();
+}
+
+void HalDisplay::beginHardwareOnIndependentBus() {
 #if !defined(SIMULATOR) && !FREEINK_MCU_C3
   freeink::applyXteinkDisplayController();
 #endif
@@ -409,6 +418,16 @@ bool HalDisplay::displayGrayscaleBaseAsync(RefreshMode fallback) {
   return einkDisplay.displayGrayscaleBaseAsync(convertRefreshMode(fallback));
 #endif
 }
+
+#if CROSSINK_HAS_NATIVE_GRAY16
+bool HalDisplay::supportsNativeGray16() const { return einkDisplay.supportsGray16Image(); }
+
+bool HalDisplay::displayNativeGray16(uint8_t* pixels, const bool fast) {
+  return einkDisplay.displayGray16Image(pixels, true, fast);
+}
+
+bool HalDisplay::setNativeGray16Levels(const uint8_t (*levels)[3]) { return einkDisplay.setGray16Levels(levels); }
+#endif
 
 void HalDisplay::controllerIdle() {
 #ifndef SIMULATOR

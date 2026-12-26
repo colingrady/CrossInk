@@ -462,6 +462,46 @@ TEST(ReaderRuling, CollisionChecksClipToTheActiveStrip) {
   renderer.endStripTarget();
 }
 
+TEST(ReaderRuling, DenseDisplayStrokeDoublesInkAndKeepsShadesDistinct) {
+  HalDisplay display(128, 96);
+  GfxRenderer renderer(display);
+  renderer.begin();
+  for (int orientation = 0; orientation < 4; ++orientation) {
+    renderer.setOrientation(static_cast<GfxRenderer::Orientation>(orientation));
+    for (const bool nightMode : {false, true}) {
+      display.inverted = nightMode;
+      for (uint8_t level = 1; level <= 3; ++level) {
+        renderer.clearScreen();
+        const ReaderRuling ruling{level, 4, 64, 30};
+        ASSERT_TRUE(ruling.enabled(renderer));
+        ruling.draw<2>(renderer, 30);
+        const int step = 1 << (3 - level);
+        for (int y = 27; y <= 30; ++y) {
+          for (int x = 3; x <= 68; ++x) {
+            EXPECT_EQ(renderer.isPixelBlack(x, y), y >= 28 && y < 30 && x >= 4 && x < 68 && (x - 4) % step == 0);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(ReaderRuling, DenseDisplayStrokeClearsInkAboveBothRows) {
+  HalDisplay display(128, 96);
+  GfxRenderer renderer(display);
+  renderer.begin();
+  renderer.clearScreen();
+  renderer.drawPixel(35, 26);  // Two pixels above the top stroke row.
+  const ReaderRuling ruling{3, 4, 64, 30};
+  ruling.draw<2>(renderer, 30);
+  for (int y : {28, 29}) {
+    for (int x = 31; x <= 39; ++x) {
+      EXPECT_EQ(renderer.isPixelBlack(x, y), x < 33 || x > 37);
+    }
+  }
+  EXPECT_TRUE(renderer.isPixelBlack(35, 26));
+}
+
 TEST(ReaderRuling, RetainsRegularLetterMetricsUnderPressureAndRefreshesReusedFontIds) {
   fakeheap::reset(true);
   Storage.reset();
@@ -919,6 +959,22 @@ TEST(EpubTextGrayscaleTest, NightModeImagesKeepPolarityAndMidtonesOnRepeatedDraw
       }
     }
   }
+}
+
+TEST(EpubTextGrayscaleTest, DirectPixelWriterDoesNotWrapMetalioPanelOffsets) {
+  HalDisplay display(1216, 684);
+  GfxRenderer renderer(display);
+  renderer.begin();
+  renderer.setOrientation(GfxRenderer::LandscapeCounterClockwise);
+  renderer.clearScreen(255);
+  DirectPixelWriter writer;
+  writer.init(renderer);
+  writer.beginRow(683);
+  writer.writePixel(1215, 0);
+  constexpr size_t last = 152 * 684 - 1;
+  ASSERT_EQ(display.bw.size(), last + 1);
+  EXPECT_EQ(display.bw[last], 0xfe);
+  EXPECT_EQ(display.bw[last & 0xffff], 0xff);
 }
 
 TEST(EpubTextGrayscaleTest, CachedNightModeImagesMatchMonochromeAcrossStoragePaths) {
@@ -1391,4 +1447,49 @@ TEST(EpubTextGrayscaleTest, SmallCapsKeepsLightCoverageAndMonochromeFootprint) {
   draw(GfxRenderer::GRAYSCALE_MSB, 0x00);
   for (int y = 15; y < 18; ++y)
     for (int x = 10; x < 13; ++x) EXPECT_EQ(renderer.isPixelBlack(x, y), x >= 12 || y >= 17) << x << ',' << y;
+}
+
+TEST(EpubTextGrayscaleTest, PrerenderLinesUsePsramAndSurvivePartialAllocationFailure) {
+  fakeheap::reset();
+  Page page;
+  const std::vector<std::string> words{"First", "second"};
+  const std::vector<int16_t> positions{0, 42};
+  const std::vector<EpdFontFamily::Style> styles{EpdFontFamily::REGULAR, EpdFontFamily::BOLD};
+  const std::vector<TextBlock::SourceRange> ranges{{12, 17}, {18, 24}};
+  for (int y : {10, 35}) {
+    auto block = std::shared_ptr<TextBlock>(new TextBlock(words, positions, styles, {}, {}, {}, {}, {}, BlockStyle{},
+                                                          {"ruby", ""}, {}, "", 0, {2, 4}, ranges));
+    page.elements.push_back(std::make_unique<PageLine>(block, 5, y));
+  }
+  auto data = std::make_shared<HostFileData>();
+  HalFile file(data);
+  ASSERT_TRUE(page.serialize(file));
+  ASSERT_TRUE(file.seek(0));
+  ASSERT_TRUE(Page::deserialize(file));
+  EXPECT_EQ(fakeheap::external.attempts, 0u);
+  fakeheap::external.failOnAttempt = 2;
+  ASSERT_TRUE(file.seek(0));
+  auto loaded = Page::deserialize(file, true);
+  ASSERT_TRUE(loaded);
+  ASSERT_EQ(loaded->elements.size(), 2u);
+  auto first = static_cast<PageLine&>(*loaded->elements[0]).getBlock();
+  ASSERT_TRUE(fakeheap::live.contains(first.get()));
+  EXPECT_TRUE(fakeheap::live.at(first.get()).external);
+  EXPECT_FALSE(fakeheap::live.contains(static_cast<PageLine&>(*loaded->elements[1]).getBlock().get()));
+  auto copy = std::make_shared<HostFileData>();
+  HalFile output(copy);
+  ASSERT_TRUE(loaded->serialize(output));
+  EXPECT_EQ(data->bytes, copy->bytes);
+  loaded.reset();
+  EXPECT_STREQ(first->wordText(1), "second");
+  EXPECT_EQ(first->wordXpos(1), 42);
+  EXPECT_EQ(first->wordSourceRange(1).start, 18u);
+  EXPECT_EQ(first->getRubyTexts().front(), "ruby");
+  first.reset();
+  EXPECT_TRUE(fakeheap::live.empty());
+
+  data->bytes.resize(data->bytes.size() / 2);
+  ASSERT_TRUE(file.seek(0));
+  EXPECT_FALSE(Page::deserialize(file, true));
+  EXPECT_TRUE(fakeheap::live.empty());
 }

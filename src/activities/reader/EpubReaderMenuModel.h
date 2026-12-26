@@ -9,6 +9,8 @@ enum class EpubReaderMenuAction : uint8_t {
   FOOTNOTES,
   GO_TO_PERCENT,
   GO_TO_STABLE_PAGE,
+  SEARCH_BOOK,
+  ZOOM_IMAGE,
   AUTO_PAGE_TURN,
   ROTATE_SCREEN,
   SCREENSHOT,
@@ -117,6 +119,8 @@ enum class ReaderDrawerCatalogItem : uint8_t {
   SelectChapter,
   GoToPercent,
   GoToStablePage,
+  SearchBook,
+  ZoomImage,
   BookmarkToggle,
   ViewBookmarks,
   Screenshot,
@@ -171,6 +175,9 @@ struct ReaderDrawerAvailability {
   bool globalStatsEnabled = true;
   bool bookStatsEnabled = true;
   bool hasBookReaderOverrides = false;
+  bool fullSectionIndexingAvailable = true;
+  bool canSearchBook = true;
+  bool canZoomImage = false;
 };
 
 struct ReaderDrawerTabCatalog {
@@ -213,6 +220,7 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   layout.add(ReaderDrawerCatalogItem::EmbeddedStyle);
 
   auto& more = catalog[static_cast<size_t>(ReaderDrawerTab::More)];
+  if (available.canZoomImage) more.add(ReaderDrawerCatalogItem::ZoomImage);
   if (available.hasDictionary) {
     more.add(ReaderDrawerCatalogItem::Lookup);
     more.add(ReaderDrawerCatalogItem::LookupHistory);
@@ -220,6 +228,7 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   more.add(ReaderDrawerCatalogItem::SelectChapter);
   more.add(ReaderDrawerCatalogItem::GoToPercent);
   if (available.hasStablePageNumbers) more.add(ReaderDrawerCatalogItem::GoToStablePage);
+  if (available.canSearchBook) more.add(ReaderDrawerCatalogItem::SearchBook);
   more.add(ReaderDrawerCatalogItem::AutoPageTurn);
   if (available.buttonDevice && available.globalStatsEnabled && available.bookStatsEnabled)
     more.add(ReaderDrawerCatalogItem::ReadingStats);
@@ -249,7 +258,7 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
 #endif
   settings.add(ReaderDrawerCatalogItem::BookDictionary);
   settings.add(ReaderDrawerCatalogItem::RenderMode);
-  settings.add(ReaderDrawerCatalogItem::IndexingMethod);
+  if (available.fullSectionIndexingAvailable) settings.add(ReaderDrawerCatalogItem::IndexingMethod);
   settings.add(ReaderDrawerCatalogItem::ToggleCompleted);
   if (available.globalStatsEnabled) settings.add(ReaderDrawerCatalogItem::TrackBookStats);
   if (available.showReadingPaceReset) settings.add(ReaderDrawerCatalogItem::ResetReadingPace);

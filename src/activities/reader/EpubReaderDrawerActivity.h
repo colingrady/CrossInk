@@ -53,7 +53,8 @@ class EpubReaderDrawerActivity final : public Activity {
       bool hasDictionaryFontOverride = false, DictionaryFontChangedCallback dictionaryFontChangedCallback = nullptr,
       void* dictionaryFontChangedContext = nullptr,
       const ReaderDrawerState& initialState = initialReaderDrawerState(CROSSINK_APP_CAP_TOUCH),
-      std::unique_ptr<EpubReaderPreviewModel> ownedPreviewModel = nullptr, bool hasBookReaderOverrides = false);
+      std::unique_ptr<EpubReaderPreviewModel> ownedPreviewModel = nullptr, bool hasBookReaderOverrides = false,
+      bool canSearchBook = true, bool canZoomImage = false);
 
   using SaveBookWordHoldAction = bool (*)(void* ctx, uint8_t action);
   // Uses the reader settings context supplied to the constructor.
@@ -77,6 +78,7 @@ class EpubReaderDrawerActivity final : public Activity {
 #ifdef SIMULATOR
   friend struct ReaderDrawerLayoutSmokeTest;
   freeink::ui::Rect simulatorHandleRect() const { return drawerHandleRect; }
+  freeink::ui::Rect simulatorActionRect(int row) const;
   const ReaderDrawerState& simulatorState() const { return state; }
   bool simulatorFocusedRowVisible() const {
     return buttonFocusActive && state.selectedIndex >= activeTopIndex() &&
@@ -110,6 +112,7 @@ class EpubReaderDrawerActivity final : public Activity {
   // preserving the capacitive Home key's existing drawer-back behavior.
   bool allowGlobalHomeSwipeGesture() const override { return false; }
   bool handleHomeGesture() override;
+  void cancelForHomeReader() override { closeAndReturn(true); }
 
  private:
   using RowId = ReaderDrawerCatalogItem;
@@ -179,6 +182,8 @@ class EpubReaderDrawerActivity final : public Activity {
   bool isBookCompleted = false;
   bool showReadingPaceReset = false;
   bool hasBookReaderOverrides = false;
+  bool canSearchBook = true;
+  bool canZoomImage = false;
   bool settingsChanged = false;
   bool didChangeSettings = false;
   bool previewDirty = false;

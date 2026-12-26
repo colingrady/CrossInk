@@ -45,7 +45,8 @@ class ScopedOpenClose final {
 
 constexpr uint32_t ZIP_CENTRAL_DIR_SIGNATURE = 0x02014b50;
 constexpr size_t ZIP_CENTRAL_DIR_HEADER_SIZE = 46;
-constexpr size_t ZIP_CENTRAL_DIR_CHUNK_SIZE = 1024;
+constexpr size_t ZIP_CENTRAL_DIR_CHUNK_SIZE = 2048;
+constexpr size_t SD_SECTOR_SIZE = 512;
 constexpr uint16_t ZIP_MAX_STORED_NAME_LEN = 255;  // callers pass a 256-byte name buffer
 
 struct CentralDirEntry {
@@ -62,18 +63,30 @@ struct CentralDirEntry {
 // Sequential reader for the ZIP central directory. The previous loops made
 // ~13 locked SD calls per entry (nine 2-4 byte reads plus seeks); every chapter,
 // image and stylesheet lookup scans this directory from the start, so large
-// EPUBs paid that thousands of times per lookup. This reads 1 KiB chunks and
+// EPUBs paid that thousands of times per lookup. This reads 2 KiB chunks and
 // parses entries from RAM; if the buffer cannot be allocated it falls back to
-// one header read, one name read and one seek per entry.
+// one header read, one name read and one seek per entry. A directory already
+// held in RAM is walked in place, by the same parser and without the card.
 class CentralDirCursor final {
  public:
-  CentralDirCursor(HalFile& file, const uint32_t offset)
-      : file(file), buf(makeUniqueNoThrow<uint8_t[]>(ZIP_CENTRAL_DIR_CHUNK_SIZE)) {
-    if (!buf) LOG_ERR("ZIP", "Central directory buffer alloc failed; using unbuffered scan");
+  CentralDirCursor(HalFile& file, const uint32_t offset, const ZipDirectoryCache* const cached = nullptr)
+      : file(file), cached(cached) {
+    if (!cached) {
+      buf = makeUniqueNoThrow<uint8_t[]>(ZIP_CENTRAL_DIR_CHUNK_SIZE);
+      if (!buf) LOG_ERR("ZIP", "Central directory buffer alloc failed; using unbuffered scan");
+    }
+    data = cached ? cached->bytes.get() : buf.get();
     restart(offset);
   }
 
   void restart(const uint32_t offset) {
+    if (cached) {
+      ok = offset >= cached->offset && offset - cached->offset <= cached->length;
+      filePos = cached->offset + cached->length;
+      fill = cached->length;
+      off = ok ? offset - cached->offset : fill;
+      return;
+    }
     ok = file.seek(offset);
     filePos = offset;
     fill = 0;
@@ -92,9 +105,9 @@ class CentralDirCursor final {
     entry.entryStart = position();
     uint8_t direct[ZIP_CENTRAL_DIR_HEADER_SIZE];
     const uint8_t* header = direct;
-    if (buf) {
+    if (data) {
       if (!ensure(ZIP_CENTRAL_DIR_HEADER_SIZE)) return false;
-      header = buf.get() + off;
+      header = data + off;
     } else if (!readDirect(direct, ZIP_CENTRAL_DIR_HEADER_SIZE)) {
       return false;
     }
@@ -112,13 +125,13 @@ class CentralDirCursor final {
     memcpy(&extraLen, header + 30, 2);
     memcpy(&commentLen, header + 32, 2);
     memcpy(&entry.localHeaderOffset, header + 42, 4);
-    if (buf) off += ZIP_CENTRAL_DIR_HEADER_SIZE;
+    if (data) off += ZIP_CENTRAL_DIR_HEADER_SIZE;
 
     entry.nameStored = entry.nameLen <= ZIP_MAX_STORED_NAME_LEN;
     if (entry.nameStored) {
-      if (buf) {
+      if (data) {
         if (!ensure(entry.nameLen)) return false;
-        memcpy(name, buf.get() + off, entry.nameLen);
+        memcpy(name, data + off, entry.nameLen);
         off += entry.nameLen;
       } else if (!readDirect(reinterpret_cast<uint8_t*>(name), entry.nameLen)) {
         return false;
@@ -134,14 +147,20 @@ class CentralDirCursor final {
   }
 
  private:
-  // Makes `count` (<= chunk size) bytes available at buf[off].
+  // Makes `count` (<= chunk size) bytes available at data[off].
   bool ensure(const size_t count) {
     if (fill - off >= count) return true;
+    if (cached) return false;
     memmove(buf.get(), buf.get() + off, fill - off);
     fill -= off;
     off = 0;
     while (fill < count) {
-      const int got = file.read(buf.get() + fill, ZIP_CENTRAL_DIR_CHUNK_SIZE - fill);
+      // End on a sector boundary, so that every later chunk is one transfer of
+      // whole sectors. A split sector costs SdFat another card command.
+      size_t wanted = ZIP_CENTRAL_DIR_CHUNK_SIZE - fill;
+      const size_t split = (filePos + wanted) % SD_SECTOR_SIZE;
+      if (wanted > split) wanted -= split;
+      const int got = file.read(buf.get() + fill, wanted);
       if (got <= 0) return false;
       fill += static_cast<size_t>(got);
       filePos += static_cast<uint32_t>(got);
@@ -163,6 +182,10 @@ class CentralDirCursor final {
       off += count;
       return true;
     }
+    if (cached) {
+      ok = false;
+      return false;
+    }
     const size_t rest = count - buffered;
     fill = 0;
     off = 0;
@@ -175,8 +198,10 @@ class CentralDirCursor final {
   }
 
   HalFile& file;
+  const ZipDirectoryCache* const cached;
   std::unique_ptr<uint8_t[]> buf;
-  uint32_t filePos = 0;  // file offset just past the bytes read so far
+  const uint8_t* data = nullptr;  // cached directory, buf, or null for unbuffered reads
+  uint32_t filePos = 0;           // file offset just past the bytes in data
   size_t fill = 0;
   size_t off = 0;
   bool ok = true;
@@ -541,6 +566,20 @@ bool ZipFile::useCachedSpineDirectory(ZipDirectoryCache& cache) {
   return true;
 }
 
+bool ZipFile::loadSpineDirectory(ZipDirectoryCache& cache) {
+  if (!isOpen()) return false;
+  directoryCache = &cache;
+  sequentialSizes = false;
+  const bool ready = prepareDirectoryCache();
+  directoryCache = nullptr;
+  return ready && useCachedSpineDirectory(cache);
+}
+
+const ZipDirectoryCache* ZipFile::exactDirectory() {
+  if (!directoryCache || (!sequentialSizes && !prepareDirectoryCache()) || !directoryCache->spineSafe) return nullptr;
+  return directoryCache;
+}
+
 bool ZipFile::loadFileStatSlim(const char* filename, FileStatSlim* fileStat, uint32_t* crc, bool (*cancel)(void*),
                                void* context) {
   if (cancel && cancel(context)) return false;
@@ -785,13 +824,14 @@ int ZipFile::fillUncompressedSizes(const SizeTarget* targets, const size_t targe
   const ScopedOpenClose zip{*this};
   if (!zip) return 0;
 
+  const auto* const directory = exactDirectory();
   if (!loadZipDetails()) return 0;
 
   int matched = 0;
   const auto expectedMatches = static_cast<int>(targetCount);
   const SizeTarget* const targetEnd = targets + targetCount;
   char itemName[ZIP_MAX_STORED_NAME_LEN + 1];
-  CentralDirCursor cursor(file, zipDetails.centralDirOffset);
+  CentralDirCursor cursor(file, zipDetails.centralDirOffset, directory);
   CentralDirEntry entry;
 
   while (cursor.next(entry, itemName)) {
@@ -831,20 +871,24 @@ int ZipFile::fillEntryIdentities(const EntryTarget* targets, const size_t target
   const ScopedOpenClose zip{*this};
   if (!zip) return -1;
 
-  if (!loadZipDetails()) return -1;
   const bool rejectAmbiguous = exactScanEntryLimit != 0;
-  if (rejectAmbiguous &&
-      (zipDetails.totalEntries > exactScanEntryLimit || zipDetails.centralDirSize > exactScanByteLimit ||
-       zipDetails.eocdOffset < zipDetails.centralDirOffset ||
-       zipDetails.eocdOffset - zipDetails.centralDirOffset != zipDetails.centralDirSize)) {
-    return -1;
-  }
+  const auto withinScanLimit = [&]() {
+    return !rejectAmbiguous ||
+           (zipDetails.totalEntries <= exactScanEntryLimit && zipDetails.centralDirSize <= exactScanByteLimit &&
+            zipDetails.eocdOffset >= zipDetails.centralDirOffset &&
+            zipDetails.eocdOffset - zipDetails.centralDirOffset == zipDetails.centralDirSize);
+  };
+  // Respect the bounded exact scan before attempting a cold directory cache fill.
+  if (!loadZipDetails() || !withinScanLimit()) return -1;
+  const auto* const directory = exactDirectory();
+  // A stale retained cache may have refreshed the ZIP details.
+  if (!loadZipDetails() || !withinScanLimit()) return -1;
 
   int matched = 0;
   const auto expectedMatches = static_cast<int>(targetCount);
   const EntryTarget* const targetEnd = targets + targetCount;
   char itemName[ZIP_MAX_STORED_NAME_LEN + 1];
-  CentralDirCursor cursor(file, zipDetails.centralDirOffset);
+  CentralDirCursor cursor(file, zipDetails.centralDirOffset, directory);
   CentralDirEntry entry;
   if (!cursor.valid()) {
     LOG_ERR("ZIP", "Failed to seek ZIP central directory");

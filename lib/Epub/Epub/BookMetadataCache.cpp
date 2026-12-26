@@ -227,9 +227,10 @@ bool BookMetadataCache::beginTocPass() {
       spineFile.close();
       return false;
     }
+    serialization::BufferedFileReader spineIn(spineFile, BUILD_IO_BUFFER_SIZE);
     for (int i = 0; i < spineCount; i++) {
       SpineEntry entry;
-      if (!readSpineEntryChecked(spineFile, entry, spineFileSize)) {
+      if (!readSpineEntryChecked(spineIn, entry, spineFileSize)) {
         LOG_ERR("BMC", "Could not read spine tmp entry %d", i);
         buildIoFailure = true;
         spineHrefIndex.resetStorage();
@@ -248,7 +249,7 @@ bool BookMetadataCache::beginTocPass() {
               [](const SpineHrefIndexEntry& a, const SpineHrefIndexEntry& b) {
                 return a.hrefHash < b.hrefHash || (a.hrefHash == b.hrefHash && a.hrefLen < b.hrefLen);
               });
-    if (spineFile.position() != spineFileSize || !spineFile.seek(0)) {
+    if (spineIn.position() != spineFileSize || !spineFile.seek(0)) {
       LOG_ERR("BMC", "Spine tmp file has an invalid size or cannot be rewound");
       buildIoFailure = true;
       spineHrefIndex.resetStorage();
@@ -461,10 +462,11 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
 
   ArenaVector<uint32_t> spineSizes(metadataArena);
   bool useBatchSizes = false;
-  // Avoid rereading large asset directories that exceed the bounded exact scan.
-  if (spineCount < LARGE_SPINE_THRESHOLD && directory && directory->bytes &&
-      (!tryExactSizeBatch || directory->count > 2u * spineCount || directory->length > 64 * 1024) &&
-      zip.useCachedSpineDirectory(*directory)) {
+  // Every size lookup below walks the directory in RAM when the book has one.
+  const bool cachedDirectory = directory && zip.useCachedSpineDirectory(*directory);
+  // Large asset directories exceed the bounded exact scan.
+  if (spineCount < LARGE_SPINE_THRESHOLD && cachedDirectory &&
+      (!tryExactSizeBatch || directory->count > 2u * spineCount || directory->length > 64 * 1024)) {
     tryExactSizeBatch = false;
   }
 

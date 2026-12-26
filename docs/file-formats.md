@@ -474,7 +474,7 @@ version is `3`.
 struct ClixHeader {            // 64 bytes, padded to the first 512-byte sector
     char magic[4];              // "CLX1"
     u8 formatVersion;           // 6
-    u8 foldVersion;             // 3
+    u8 foldVersion;             // 4
     u8 flags;                   // bit0: ranks degraded, bit1: dedup degraded, bit2: arrival degraded
     u8 metadataEnabled;         // 0 or 1
     u16 bookCount;
@@ -501,7 +501,7 @@ struct ClixRecord {             // exactly 128 bytes; record k @ recordStart + 1
     u8 authorKeyLen;
     u8 metadataStatus;           // 0 not attempted, 1 extracted, 2 failed
     char fold[96];               // folded sort/search key
-    char authorKey[12];          // order-insensitive author identity
+    char authorKey[12];          // marker + 64-bit fingerprint of normalized author identity
     u32 modificationTime;        // packed FAT date/time, or 0 if unavailable
 };
 
@@ -509,6 +509,13 @@ struct ClixFolderHeader {        // one per indexed folder, back to back
     u8 pathLen;                  // 1..255; path bytes follow, no trailing '/'
 };
 ```
+
+Fold version 4 replaces the truncated 12-byte author key with a fixed-size
+fingerprint of the complete normalized name. The spelling vote also compares
+the complete normalized source names before reconciling a candidate group.
+Ambiguous, incomplete or colliding identities retain their original spellings.
+The record stride is unchanged, and rebuilding preserves source metadata and
+arrival history.
 
 The name blob for each record (found via `nameOff` into the `names` section)
 holds, back to back: an 8-byte FNV-1a path hash of the book's complete path
@@ -761,7 +768,7 @@ struct ReaderSettingsBin {
     u8 focusReadingEnabled;
     u8 guideReadingEnabled;
     u8 snapshotRenderMode;
-    u8 indexingMethod; // 0 = incremental, 1 = full section
+    u8 indexingMethod; // 0 = incremental (default), 1 = full section (without PSRAM only)
     char sdFontFamilyName[64];
     char dictionarySdFontFamilyName[64]; // meaningful only when flag bit 3 is set
     u8 dictionaryFontPointSize; // 0 = follow reader size
@@ -1170,7 +1177,7 @@ require an updated Sync server.
 Local `global_stats.bin` (version 4) and per-book `stats_v10.bin` use the same alternating
 primary/`.bak` policy. Their payloads are 175 and 105 bytes,
 respectively; each slot appends a 4-byte sequence and a 4-byte IEEE CRC-32 of
-the payload plus sequence. Thus stored records are 183 and 107 bytes. Readers
+the payload plus sequence. Thus stored records are 183 and 113 bytes. Readers
 validate the entire record before choosing its sequence. The first migration
 preserves the legacy primary. Previous per-book versions and recoverable
 legacy `.tmp` files are still accepted by the migration loader.
@@ -1360,7 +1367,14 @@ A missing or mismatched record falls back to individual chapter cache checks.
 
 ## `section.bin`
 
-### Version 138 (current development)
+### Version 139 (current development)
+
+Chapter styles include local CSS imports before the importing sheet's own rules.
+Compiled chapter CSS uses `chapter_css/i<hash>/` to skip older compiled rules.
+Complete sections use 139 and suspended sections use `0xA6`. Both rebuild
+automatically without changing the page payload or saved reading position.
+
+### Version 138
 
 Each page appends a two-byte effective Auto-fit Line Spacing readout (tenths
 of a percent; zero if not fitted). The in-memory page holds the same 16-bit
@@ -2141,6 +2155,11 @@ lengths/CRCs and resizes rows into `img_*.pxc.optimizer.tmp`. It checks size and
 syncs/closes before publishing. On filesystems that cannot rename over an existing
 file, `.optimizer.previous` retains the previous cache until publication succeeds;
 failed rollback leaves that backup available for recovery on the next attempt. PXC2 never needs a full raw source temporary file.
+The button image viewer saves each requested JPEG or PNG zoom level beside
+the extracted image as `<stem>_zoom_<width>x<height>.pxc`. For sources with a known EPUB path, the stem is `img_zoom_v1_<href-hash>` so layout changes cannot swap pictures. These disposable files use
+the same packed grayscale rows as other local images. The viewer checks the
+header and payload length before reuse and regenerates incomplete copies.
+
 The local raw PXC layout remains two `u16` dimensions plus packed rows. No section
 cache version change is required. Hardware heap and visual results remain device
 acceptance checks, not implied by host workspace accounting.

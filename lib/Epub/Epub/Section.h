@@ -35,6 +35,7 @@ struct SectionBuildOptions : EpubCancellation {
   bool deferAdvancePrewarm = false;
   bool streamFirstPage = false;
   bool retainReaderFontMetrics = false;
+  bool paginateNavigationLinks = false;
   const shaping_recovery::Failures* expectedShapingRecovery = nullptr;
   // Stable-page coordinates stay in the manifest's word/character units until
   // the parser knows the spine's source-text length. This avoids treating page
@@ -154,7 +155,7 @@ class Section {
   // Builds write here and are swapped over filePath only on commit, so a prior
   // partial/finalized file stays readable while a rebuild is in progress.
   std::string binTmpPath() const { return filePath + ".part"; }
-  std::unique_ptr<Page> loadPageAt(int page) const;
+  std::unique_ptr<Page> loadPageAt(int page, bool preferPsramText) const;
   std::optional<uint32_t> getTextOffsetForPage(uint16_t page, bool reference, uint32_t* textLength) const;
   // Read a page already laid out by the in-progress build (page < build LUT size), from
   // the partially-written tmp .bin without disturbing the build's write cursor.
@@ -232,7 +233,7 @@ class Section {
 
   // Unified page read: from the active build if it has reached the page, otherwise from
   // the on-disk file (finalized section, or a partial the rebuild hasn't caught up to).
-  std::unique_ptr<Page> loadPage(int page);
+  std::unique_ptr<Page> loadPage(int page, bool preferPsramText = false);
 
   std::unique_ptr<Page> loadPageFromSectionFile();
 

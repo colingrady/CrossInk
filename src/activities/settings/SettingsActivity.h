@@ -32,6 +32,9 @@ enum class SettingAction {
   KOReaderSync,
   OPDSBrowser,
   Plugins,
+#if CROSSPOINT_DESSEN_APPS
+  HomeApp,
+#endif
   DisplaySleepScreen,
   DisplayFrontlight,
   ReaderFontOptions,
@@ -46,6 +49,7 @@ enum class SettingAction {
   ControlsTapsGestures,
   ControlsTwoFingerSwipe,
   ControlsEdgeGestures,
+  ControlsHaptics,
   ReleaseNotes,
   About,
   PrepareBooksCharging,
@@ -278,6 +282,7 @@ class SettingsActivity final : public Activity {
   std::vector<SettingInfo> controlsTapsGesturesSettings;
   std::vector<SettingInfo> controlsTwoFingerSwipeSettings;
   std::vector<SettingInfo> controlsEdgeGestureSettings;
+  std::vector<SettingInfo> controlsHapticsSettings;
   std::vector<SettingInfo> systemSettings;
   std::vector<SettingInfo> systemDeviceSettings;
   std::vector<SettingInfo> systemAdvancedSettings;
@@ -384,6 +389,7 @@ class SettingsActivity final : public Activity {
                             bool returnToParentOnClose = false, View view = View::Root);
   bool allowGlobalHomeSwipeGesture() const override { return !dismissOnUpSwipe && !optionPopup.isActive(); }
   bool handleHomeGesture() override;
+  void cancelForHomeReader() override;
   // Opens System > Device with the Download Languages popup once the activity enters.
   void openLanguageDownloadsOnEnter() { openLanguageDownloadsPending = true; }
   void enableTouchscreenRecovery() { touchscreenRecovery = true; }

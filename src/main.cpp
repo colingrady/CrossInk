@@ -1,4 +1,7 @@
 #include <Arduino.h>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && !defined(SIMULATOR)
+#include <esp_wifi.h>
+#endif
 #include <BoardConfig.h>
 #include <CrossInkHalFrontlight.h>
 #include <FilePublication.h>
@@ -36,6 +39,7 @@
 #include <uzlib.h>
 
 #include "AppCapabilities.h"
+#include "components/DeviceUiScale.h"
 #if FREEINK_DEVICE_PICCO
 #include "util/SlideSwitchToggle.h"
 #endif
@@ -100,6 +104,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "DeviceCapabilities.h"
 #include "FilenameFontSystem.h"
 #include "GlobalActions.h"
+#include "HapticFeedback.h"
 #include "HyphenationPackStore.h"
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
@@ -109,6 +114,10 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "SilentRestart.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#if CROSSPOINT_DESSEN_APPS
+#include "activities/plugins/DessenAppActivity.h"
+#include "util/HomeApps.h"
+#endif
 #include "activities/boot_sleep/ChargingBookPreparation.h"
 #include "activities/boot_sleep/ImageFolderIndex.h"
 #include "activities/home/BookActions.h"
@@ -264,18 +273,17 @@ EpdFont bitter16BoldItalicFont(&bitter_16_bolditalic);
 EpdFontFamily bitter16FontFamily(&bitter16RegularFont, &bitter16BoldFont, &bitter16ItalicFont, &bitter16BoldItalicFont);
 
 #endif
-EpdFont smallFont(&inter_8_regular);
+// Keep stable logical slots for the UI-size setting, using native bitmap
+// faces selected by the board density instead of magnifying font pixels.
+const EpdFont uiSymbolsFont(device_ui::scaled ? &ui_symbols_15 : &ui_symbols_10);
+EpdFont smallFont(device_ui::scaled ? &inter_12_regular : &inter_8_regular);
+EpdFont ui10RegularFont(device_ui::scaled ? &inter_15_regular : &inter_10_regular);
+EpdFont ui10BoldFont(device_ui::scaled ? &inter_15_bold : &inter_10_bold);
+EpdFont ui12RegularFont(device_ui::scaled ? &inter_18_regular : &inter_12_regular);
+EpdFont ui12BoldFont(device_ui::scaled ? &inter_18_bold : &inter_12_bold);
 EpdFontFamily smallFontFamily(&smallFont);
-
-const EpdFont uiSymbols10Font(&ui_symbols_10);
-
-EpdFont ui10RegularFont(&inter_10_regular);
-EpdFont ui10BoldFont(&inter_10_bold);
-EpdFontFamily ui10FontFamily(&ui10RegularFont, &ui10BoldFont, nullptr, nullptr, &uiSymbols10Font);
-
-EpdFont ui12RegularFont(&inter_12_regular);
-EpdFont ui12BoldFont(&inter_12_bold);
-EpdFontFamily ui12FontFamily(&ui12RegularFont, &ui12BoldFont, nullptr, nullptr, &uiSymbols10Font);
+EpdFontFamily ui10FontFamily(&ui10RegularFont, &ui10BoldFont, nullptr, nullptr, &uiSymbolsFont);
+EpdFontFamily ui12FontFamily(&ui12RegularFont, &ui12BoldFont, nullptr, nullptr, &uiSymbolsFont);
 
 const char* resetReasonName(const esp_reset_reason_t reason) {
   switch (reason) {
@@ -381,6 +389,9 @@ RTC_NOINIT_ATTR library::ScanSleepToken libraryScanSleepToken;
 RTC_NOINIT_ATTR uint32_t silentRebootMagic;
 RTC_NOINIT_ATTR uint32_t silentRebootTarget;
 RTC_NOINIT_ATTR uint32_t silentRebootPayload;
+#if CROSSPOINT_DESSEN_APPS
+RTC_NOINIT_ATTR char silentDessenAppPath[256];
+#endif
 RTC_NOINIT_ATTR uint32_t silentReaderPageBuildMagic;
 RTC_NOINIT_ATTR uint32_t silentReaderPageBuildBookHash;
 RTC_NOINIT_ATTR uint32_t silentReaderPageBuildPackedTarget;
@@ -392,6 +403,10 @@ static SlideSwitchToggle piccoSlideSwitch;
 constexpr uint32_t SILENT_REBOOT_MAGIC = 0xC1EAB007;
 constexpr uint32_t SILENT_REBOOT_TARGET_HOME = 0;
 constexpr uint32_t SILENT_REBOOT_TARGET_READER = 1;
+#if CROSSPOINT_DESSEN_APPS
+constexpr uint32_t SILENT_REBOOT_TARGET_DESSEN = 10;
+static_assert(!isNetworkBootTargetValue(SILENT_REBOOT_TARGET_DESSEN));
+#endif
 // Common restart flags share the target word so destination payloads stay intact.
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_VALID = 1U << 31;
 constexpr uint32_t SILENT_REBOOT_FRONTLIGHT_ON = 1U << 30;
@@ -543,6 +558,16 @@ bool silentRestartToNetwork(const NetworkBootTarget target, const uint32_t paylo
 }
 
 bool silentRestartToManageFonts() { return silentRestartToNetwork(NetworkBootTarget::MANAGE_FONTS); }
+
+#if CROSSPOINT_DESSEN_APPS
+bool silentRestartToDessenApp(const std::string& path) {
+  if (!SETTINGS.pluginsEnabled || path.empty() || path.size() >= sizeof(silentDessenAppPath)) return false;
+  memcpy(silentDessenAppPath, path.c_str(), path.size() + 1);
+  if (restartWithSilentToken(SILENT_REBOOT_TARGET_DESSEN, 0)) return true;
+  silentDessenAppPath[0] = '\0';
+  return false;
+}
+#endif
 
 static uint32_t encodeKOReaderSyncOrientation(const uint8_t orientation) {
   return orientation < CrossPointSettings::ORIENTATION_COUNT ? static_cast<uint32_t>(orientation) + 1 : 0;
@@ -865,6 +890,8 @@ CrossPointSettings::SHORT_PWRBTN chordPowerAction(const ButtonShortcutController
       return Power::BACK_HOME;
     case Chord::SelectChapter:
       return Power::SELECT_CHAPTER;
+    case Chord::SearchBook:
+      return Power::SEARCH_BOOK;
     case Chord::RotateCCW:
       return Power::ROTATE_CCW;
     case Chord::RotateCW:
@@ -883,6 +910,8 @@ CrossPointSettings::SHORT_PWRBTN chordPowerAction(const ButtonShortcutController
       return Power::TOGGLE_DARK_MODE;
     case Chord::Footnotes:
       return Power::FOOTNOTES;
+    case Chord::ZoomImage:
+      return Power::ZOOM_IMAGE;
     case Chord::FileBrowser:
       return Power::FILE_BROWSER;
     case Chord::CreateClipping:
@@ -952,41 +981,52 @@ void putTiltSensorToSleepForDeepSleep() {
 
 bool executeX4ProHomeButtonAction(const uint8_t action,
                                   const QuickLockTrigger quickLockTrigger = QuickLockTrigger::None) {
+  const auto feedback = [quickLockTrigger](const bool accepted) {
+    if (accepted) haptic_feedback::touch(quickLockTrigger == QuickLockTrigger::HomeLongPress);
+    return accepted;
+  };
   switch (action) {
     case CrossPointSettings::HOME_BUTTON_BACK_HOME:
-      return activityManager.handleHomeButtonBackOrHome();
+      return feedback(activityManager.handleHomeButtonBackOrHome());
     case CrossPointSettings::HOME_BUTTON_TOGGLE_FRONTLIGHT: {
       const bool lightOn = !Frontlight.isOn();
       Frontlight.setOn(lightOn);
       SETTINGS.frontlightOn = lightOn ? 1 : 0;
       activityManager.persistGlobalSettings();
       LOG_INF("LIGHT", "Frontlight toggled %s by Home key", lightOn ? "on" : "off");
-      return true;
+      return feedback(true);
     }
     case CrossPointSettings::HOME_BUTTON_READER_MENU:
-      return activityManager.openReaderMenuFromShortcut();
+      return feedback(activityManager.openReaderMenuFromShortcut());
     default:
       break;
   }
-
-  if (action >= CrossPointSettings::SHORT_PWRBTN_COUNT) {
-    return false;
-  }
+  if (action >= CrossPointSettings::SHORT_PWRBTN_COUNT) return false;
 
   const auto powerAction = static_cast<CrossPointSettings::SHORT_PWRBTN>(action);
+  if (powerAction == CrossPointSettings::SHORT_PWRBTN::IGNORE) return true;
+  if (powerAction == CrossPointSettings::SHORT_PWRBTN::HOME_READER) {
+    // Home/Reader navigates the activity stack, including Global Settings.
+    // The touch-origin overload only dispatches to the foreground activity.
+    return feedback(activityManager.handleShortcutAction(powerAction));
+  }
+  // Reader turns use the page-turn gate after movement, not a second pulse at
+  // shortcut dispatch (EPUB can also queue that turn for a later render).
+  if (powerAction == CrossPointSettings::SHORT_PWRBTN::PAGE_TURN ||
+      powerAction == CrossPointSettings::SHORT_PWRBTN::PREVIOUS_PAGE) {
+    return activityManager.handleShortcutAction(action, true);
+  }
   if (powerAction == CrossPointSettings::SHORT_PWRBTN::SYNC_PROGRESS) {
-    dispatchShortcutAction(powerAction);
-    return true;
+    return feedback(dispatchShortcutAction(powerAction));
   }
-  if (handleGlobalPowerButtonAction(powerAction, quickLockTrigger)) {
-    return true;
-  }
-  activityManager.handleShortcutAction(powerAction);
-  return true;
+  return feedback(handleGlobalPowerButtonAction(powerAction, quickLockTrigger) ||
+                  activityManager.handleShortcutAction(action, true));
 }
 
 bool wasX4ProHomeKeyTapped() {
-#ifdef SIMULATOR
+#if defined(SIMULATOR_DEVICE_METALIO_EINK4_PLUS)
+  return gpio.wasHomeKeyTapped() || simulatorHomeKeyInput.wasTapped();
+#elif defined(SIMULATOR)
   return simulatorHomeKeyInput.wasTapped();
 #else
   return gpio.wasHomeKeyTapped();
@@ -994,7 +1034,9 @@ bool wasX4ProHomeKeyTapped() {
 }
 
 bool wasX4ProHomeKeyLongPressed() {
-#ifdef SIMULATOR
+#if defined(SIMULATOR_DEVICE_METALIO_EINK4_PLUS)
+  return gpio.wasHomeKeyLongPressed() || simulatorHomeKeyInput.wasLongPressed();
+#elif defined(SIMULATOR)
   return simulatorHomeKeyInput.wasLongPressed();
 #else
   return gpio.wasHomeKeyLongPressed();
@@ -1052,7 +1094,6 @@ bool handleX4ProHomeKeyShortcuts() {
   if (activityManager.blocksGlobalInput()) {
     const bool hadPendingTap = x4ProHomeKeyTapPending;
     x4ProHomeKeyTapPending = false;
-    mappedInputManager.clearDeferredHomeGesture();
     return hadPendingTap || wasX4ProHomeKeyTapped() || wasX4ProHomeKeyLongPressed();
   }
 
@@ -1062,7 +1103,6 @@ bool handleX4ProHomeKeyShortcuts() {
   if (mappedInputManager.isHomeButtonLockedInReader()) {
     const bool hadPendingTap = x4ProHomeKeyTapPending;
     x4ProHomeKeyTapPending = false;
-    mappedInputManager.clearDeferredHomeGesture();
     return hadPendingTap || wasX4ProHomeKeyTapped() || wasX4ProHomeKeyLongPressed();
   }
 
@@ -1071,16 +1111,11 @@ bool handleX4ProHomeKeyShortcuts() {
   // cannot navigate Home after the list has already handled the swipe.
   if (mappedInputManager.wasSwipe() != MappedInputManager::SwipeDir::None) {
     x4ProHomeKeyTapPending = false;
-    mappedInputManager.clearDeferredHomeGesture();
     return false;
   }
 
   const auto dispatchSingleTap = [] {
-    if (SETTINGS.homeButtonTapAction == CrossPointSettings::HOME_BUTTON_BACK_HOME) {
-      // Keep reader menus and other overlays on their existing local Home route.
-      mappedInputManager.queueDeferredHomeGesture();
-      return false;
-    }
+    // Back/Home must reach the current activity even when it opts out of global touch gestures.
     executeX4ProHomeButtonAction(SETTINGS.homeButtonTapAction, QuickLockTrigger::HomeTap);
     return true;
   };
@@ -1257,11 +1292,11 @@ struct SleepChargeOverlay {
     // The shared status-bar icon uses USB presence. This strip must distinguish
     // a plugged-in battery from one that is actively charging.
     BaseTheme::drawBatteryOutline(renderer, x, iconY, metrics.batteryWidth, metrics.batteryHeight);
+    const Rect fill{x + 2, iconY + 2, metrics.batteryWidth - 5, metrics.batteryHeight - 4};
     if (charging) {
-      BaseTheme::drawBatteryLightningBolt(
-          renderer, Rect{x + 2, iconY + 2, metrics.batteryWidth - 5, metrics.batteryHeight - 4}, true);
+      BaseTheme::drawBatteryLightningBolt(renderer, fill, true);
     } else {
-      renderer.fillRect(x + 2, iconY + 2, (metrics.batteryWidth - 5) * percent / 100, metrics.batteryHeight - 4, true);
+      renderer.fillRect(fill.x, fill.y, fill.width * percent / 100, fill.height, true);
     }
     renderer.drawText(SMALL_FONT_ID, x + metrics.batteryWidth + BaseTheme::batteryPercentSpacing, textY, text);
     if (overlay.monochrome) {
@@ -1554,6 +1589,17 @@ void setupDisplayAndFonts(const bool seamless, const bool loadReaderResources, b
   renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
   renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
   renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
+  if constexpr (device_ui::scaled) {
+    static const EpdFont compactSymbols(&ui_symbols_10);
+    static EpdFont compactSmall(&inter_10_regular);
+    static EpdFont compactSmallBold(&inter_10_bold);
+    static EpdFont compactBody(&inter_12_regular);
+    static EpdFont compactBodyBold(&inter_12_bold);
+    renderer.insertFont(device_ui::kCompactUi10Id,
+                        EpdFontFamily(&compactSmall, &compactSmallBold, nullptr, nullptr, &compactSymbols));
+    renderer.insertFont(device_ui::kCompactUi12Id,
+                        EpdFontFamily(&compactBody, &compactBodyBold, nullptr, nullptr, &compactSymbols));
+  }
   if (builtInUiOnly) return;  // Recovery must not open SD fonts, caches or other private data.
 
   // Initialize font decompressor for compressed reader fonts
@@ -1622,6 +1668,20 @@ void setup() {
   BoardConfig::holdPowerRails();
 
   const esp_reset_reason_t rawResetReason = esp_reset_reason();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && !defined(SIMULATOR)
+  // The fallback expander interrupt can wake for keys other than Power.
+  if (rawResetReason == ESP_RST_DEEPSLEEP && !freeink::metalioplus::powerKeyHeld()) {
+    powerManager.sleepOnExpanderKey();
+  }
+  WiFi.onEvent(
+      [](arduino_event_id_t, arduino_event_info_t) {
+        if (esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK) LOG_ERR("WIFI", "Could not disable station power save");
+        if (esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N) != ESP_OK) {
+          LOG_ERR("WIFI", "Could not restrict the S31 radio to 802.11b/g/n");
+        }
+      },
+      ARDUINO_EVENT_WIFI_STA_START);
+#endif
   if (rawResetReason != ESP_RST_DEEPSLEEP &&
       !(rawResetReason == ESP_RST_SW && silentRebootMagic == SILENT_REBOOT_MAGIC)) {
     ProgressBookIterator::resetLegacyLookups();
@@ -1669,13 +1729,25 @@ void setup() {
   const bool hasRestartFrontlight = (silentRebootTarget & SILENT_REBOOT_FRONTLIGHT_VALID) != 0;
   const bool restartFrontlightOn = (silentRebootTarget & SILENT_REBOOT_FRONTLIGHT_ON) != 0;
   silentRebootTarget &= ~(SILENT_REBOOT_FRONTLIGHT_VALID | SILENT_REBOOT_FRONTLIGHT_ON);
-  const bool isValidSilentTarget =
-      silentRebootTarget <= SILENT_REBOOT_TARGET_READER || isNetworkBootTargetValue(silentRebootTarget);
+  const bool isValidSilentTarget = silentRebootTarget <= SILENT_REBOOT_TARGET_READER ||
+                                   isNetworkBootTargetValue(silentRebootTarget)
+#if CROSSPOINT_DESSEN_APPS
+                                   || silentRebootTarget == SILENT_REBOOT_TARGET_DESSEN
+#endif
+      ;
   const uint32_t snapshotTarget = (isSilentReboot && isValidSilentTarget) ? silentRebootTarget : 0;
   const uint32_t snapshotPayload = (isSilentReboot && isValidSilentTarget) ? silentRebootPayload : 0;
   const bool cleanImageBaseOnEntry =
       snapshotTarget == SILENT_REBOOT_TARGET_READER && (snapshotPayload & SILENT_REBOOT_READER_CLEAN_IMAGE_BASE) != 0;
-  const bool isNetworkResume = snapshotTarget >= static_cast<uint32_t>(NetworkBootTarget::OTA);
+  const bool isNetworkResume = isNetworkBootTargetValue(snapshotTarget);
+#if CROSSPOINT_DESSEN_APPS
+  // Consume even if no launch occurs (panic, OTA, invalid or missing app).
+  char snapshotDessenPath[sizeof(silentDessenAppPath)] = {};
+  if (snapshotTarget == SILENT_REBOOT_TARGET_DESSEN && memchr(silentDessenAppPath, '\0', sizeof(silentDessenAppPath))) {
+    memcpy(snapshotDessenPath, silentDessenAppPath, sizeof(snapshotDessenPath));
+  }
+  silentDessenAppPath[0] = '\0';
+#endif
   // Network screens need the reader-sized render stack on S3, including OTA
   // and KOReader Auth after their Wi-Fi child completes. C3 retains the smaller
   // network stack to preserve internal RAM.
@@ -1705,7 +1777,7 @@ void setup() {
 #ifndef SIMULATOR
   const bool shortPressWakes = readWakeShortPressFromNvs();
   if (!pending_firmware_boot::pending() && wakeupReason == HalGPIO::WakeupReason::PowerButton && !usbSleepWake &&
-      !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected()) &&
+      !FREEINK_DEVICE_METALIO_EINK4_PLUS && !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected()) &&
       !gpio.verifyPowerButtonWakeup(shortPressWakes, CrossPointSettings::POWER_BUTTON_LONG_PRESS_MS)) {
     LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
     powerManager.startDeepSleep(gpio);
@@ -1720,7 +1792,8 @@ void setup() {
                                   ? MappedInputManager::Button::Down
                                   : MappedInputManager::Button::Up;
   const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
-                                    !FREEINK_DEVICE_PICCO && mappedInputManager.isPressed(recoveryButton);
+                                    !FREEINK_DEVICE_PICCO && !FREEINK_DEVICE_METALIO_EINK4_PLUS &&
+                                    mappedInputManager.isPressed(recoveryButton);
 #else
   const bool recoveryFirmwareMode = false;
 #endif
@@ -1819,6 +1892,26 @@ void setup() {
       break;
   }
 
+#if !defined(SIMULATOR) && FREEINK_SD_SDMMC && (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC)
+  // A verified ordinary wake has already completed input/board selection.
+  // The X4 Pro/Classic native SDMMC and panel SPI buses are independent.
+  // Leave cable sleep, recovery, panic and new-firmware routes unchanged.
+  if (SleepWakePolicy::canOverlapDisplayWithStorage(
+          wakeupReason == HalGPIO::WakeupReason::PowerButton && rawResetReason == ESP_RST_DEEPSLEEP,
+          recoveryFirmwareMode, rebootedFromPanic, pending_firmware_boot::pending(), cablePreparation)) {
+    // Preserve card-first allocation if PSRAM is degraded or fragmented:
+    // the SDK falls back to internal RAM for failed framebuffer allocations.
+    // Reserve room for both frames plus slack, and a contiguous DMA block
+    // for the 6 KiB worker, 4 KiB SD bounce and driver/allocator headroom.
+    const size_t panelBytes = BoardConfig::panelBytes(BoardConfig::ACTIVE);
+    constexpr size_t dmaReserve = 16 * 1024;
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= panelBytes * 3 &&
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) >= dmaReserve) {
+      display.startBegin();
+    }
+  }
+#endif
+
   // SD Card Initialization
   // We need 6 open files concurrently when parsing a new chapter
   if (!cablePreparation && !Storage.begin()) {
@@ -1867,17 +1960,18 @@ void setup() {
     return;
   }
   SdDebugLog::resumeAfterSleep(rawResetReason == ESP_RST_DEEPSLEEP || usbSleepWake);
-  if (!FilePublication::recoverAtBoot()) LOG_ERR("MAIN", "Interrupted SD transfer needs recovery");
+  FilePublication::BootFileHints bootFiles;
+  if (!FilePublication::recoverAtBoot(&bootFiles)) LOG_ERR("MAIN", "Interrupted SD transfer needs recovery");
   logBootHeap("storage ready");
   display.startBegin();
 
   HalSystem::checkPanic();
 
-  if (!PluginBundle::recoverPending()) LOG_ERR("PLUG", "Plugin install recovery pending");
+  if (!bootFiles.noPluginJournal && !PluginBundle::recoverPending()) LOG_ERR("PLUG", "Plugin install recovery pending");
   // I2C light capabilities must be known before settings validate saved gestures.
   // Apply brightness and wake policy only after the saved settings are loaded.
   Frontlight.initializeHardware();
-  SETTINGS.loadFromFile();
+  SETTINGS.loadFromFile(bootFiles.cleanSettingsPrimary);
 #if FREEINK_DEVICE_EEGO_A4
   // Up + Down resets EEGO, so every boot must restore touch as the recovery path.
   SETTINGS.disableReaderTouchscreen = 0;
@@ -2005,6 +2099,7 @@ void setup() {
            !mappedInputManager.isPressed(MappedInputManager::Button::Back) && APP_STATE.readerActivityLoadCount == 0;
   };
 
+  bool splashRearmSaveDeferred = false;
   switch (resume) {
     case BootResume::Silent:
       // Splash skipped: the routing block below picks the target activity; the
@@ -2014,7 +2109,7 @@ void setup() {
       LOG_INF("BOOT", "Minimal network boot ready: target=%lu free=%u maxAlloc=%u",
               static_cast<unsigned long>(snapshotTarget), ESP.getFreeHeap(), ESP.getMaxAllocHeap());
       break;
-    case BootResume::SplashlessWake:
+    case BootResume::SplashlessWake: {
       // Like upstream, clean the first Home paint unless a saved frame restores
       // the controller baseline or the recovery below already clears the panel.
       x3WakeNeedsRefresh = gpio.deviceIsX3();
@@ -2022,7 +2117,12 @@ void setup() {
       // before any painting so a hang in the blocking paint path can't strand
       // us in a splashless-with-no-frame loop on the next boot.
       APP_STATE.showBootScreen = true;
-      APP_STATE.saveToFile();
+      const bool recoverSleepFrame = isUc8279X3 && hasValidSleepFrame;
+      const bool clearWakeGhosting = shouldClearX4WakeGhosting() && SETTINGS.fadingFix != 0;
+      splashRearmSaveDeferred = SleepWakePolicy::canCombineSplashRearmWithReaderGuard(
+          resumeBook(), pending_firmware_boot::pending(), rebootedFromPanic, shouldRestoreSleepFrame, recoverSleepFrame,
+          clearWakeGhosting);
+      if (!splashRearmSaveDeferred) APP_STATE.saveToFile();
       if (shouldRestoreSleepFrame && loadSleepFrameBuffer()) {
         quickResumeFrameVisible = true;
         if (gpio.deviceIsX3()) {
@@ -2041,7 +2141,7 @@ void setup() {
           x4WakeCanFastPaint = true;
         }
 #endif
-      } else if (isUc8279X3 && hasValidSleepFrame) {
+      } else if (recoverSleepFrame) {
         // The frame passed the size preflight but could not be read after display
         // setup. Do one clean, device-specific recovery rather than painting
         // differentially against an invalid controller baseline.
@@ -2050,7 +2150,7 @@ void setup() {
         renderer.clearScreen();
         renderer.displayBuffer(HalDisplay::HALF_REFRESH);
         x3WakeNeedsRefresh = false;
-      } else if (shouldClearX4WakeGhosting() && SETTINGS.fadingFix != 0) {
+      } else if (clearWakeGhosting) {
         LOG_INF("BOOT", "X4 wake: clearing retained sleep image with half refresh");
         renderer.clearScreen();
         renderer.displayBuffer(HalDisplay::HALF_REFRESH);
@@ -2061,13 +2161,22 @@ void setup() {
         x4WakeCanFastPaint = true;
       }
       break;
+    }
     case BootResume::Splash:
       activityManager.goToBoot(!pending_firmware_boot::pending() && !rebootedFromPanic && resumeBook() &&
                                FsHelpers::hasEpubExtension(APP_STATE.openEpubPath));
       break;
   }
 
-  if (pending_firmware_boot::pending()) {
+  const bool firmwareBootPending = pending_firmware_boot::pending();
+  const bool shouldResumeReader = !firmwareBootPending && !rebootedFromPanic && resume != BootResume::Network &&
+                                  resume != BootResume::Silent && resumeBook();
+  // If the destination changed (such as Back being held), persist the re-arm
+  // before handing control to any other activity. Otherwise takeReaderResumePath
+  // saves both the re-arm and the reader load counter in one durable snapshot.
+  if (splashRearmSaveDeferred && !shouldResumeReader) APP_STATE.saveToFile();
+
+  if (firmwareBootPending) {
     // A first boot must demonstrate a usable navigator. Don't mutate the saved
     // reader position or silently reboot through a book/network resume first.
     activityManager.goHome();
@@ -2147,6 +2256,16 @@ void setup() {
     } else {
       activityManager.goToFileBrowser(APP_STATE.pendingOverlayResume.fileBrowserPath);
     }
+#if CROSSPOINT_DESSEN_APPS
+  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_DESSEN) {
+    auto app = SETTINGS.pluginsEnabled && isInstalledDessenApp(snapshotDessenPath, false)
+                   ? makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInputManager, snapshotDessenPath, false, true)
+                   : nullptr;
+    if (app)
+      activityManager.replaceActivity(std::move(app));
+    else
+      activityManager.goHome(HomeMenuItem::NONE, HalDisplay::FAST_REFRESH, true);
+#endif
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
              !APP_STATE.openEpubPath.empty()) {
     activityManager.goToReader(APP_STATE.openEpubPath, false, false, cleanImageBaseOnEntry);
@@ -2158,7 +2277,7 @@ void setup() {
     // by network screens. Keep X3's existing full refresh behavior unchanged.
     const auto homeRefreshMode = gpio.deviceIsX3() ? HalDisplay::FULL_REFRESH : HalDisplay::HALF_REFRESH;
     activityManager.goHome(HomeMenuItem::NONE, homeRefreshMode);
-  } else if (!resumeBook()) {
+  } else if (!shouldResumeReader) {
     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
     // crashed (indicated by readerActivityLoadCount > 0)
     // Use the first Home paint to clean any retained sleep image without a restored baseline.
@@ -2312,6 +2431,20 @@ void loop() {
 #ifdef SIMULATOR
   simulatorHomeKeyInput.update();
 #endif
+  SideShortcutRouting::Result sideShortcut;
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    static SideShortcutRouting route;
+    auto context =
+        activityManager.sideShortcutContext(!buttonShortcutController.isQuickLocked() && !wakePowerReleasePending);
+    context.inputEpoch = mappedInputManager.doublePressContext();
+    sideShortcut = route.update(context, gpio.wasPressed(HalGPIO::BTN_CONFIRM), gpio.isPressed(HalGPIO::BTN_CONFIRM),
+                                gpio.wasReleased(HalGPIO::BTN_CONFIRM), millis(),
+                                SETTINGS.getPowerButtonLongPressDuration(), SETTINGS.getDoublePressThreshold());
+    mappedInputManager.setSideShortcutFrame(
+        sideShortcut.suppressSelect,
+        sideShortcut.dispatchAssigned && sideShortcut.action == CrossPointSettings::SIDE_SHORTCUT_SELECT);
+  }
+
   if (activityManager.requiresExclusiveStorageLoop()) {
     cancelButtonDoublePresses();
     // USB Drive owns the USB PHY and raw SD card. Keep the normal serial
@@ -2555,6 +2688,19 @@ void loop() {
     return;
   }
 #endif
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    if (sideShortcut.dispatchAssigned) {
+      const uint8_t sideShortcutAction = sideShortcut.action;
+      if (sideShortcutAction == CrossPointSettings::SIDE_SHORTCUT_READER_MENU) {
+        if (activityManager.openReaderMenuFromShortcut()) return;
+      } else if (sideShortcutAction != CrossPointSettings::IGNORE &&
+                 sideShortcutAction < CrossPointSettings::SHORT_PWRBTN_COUNT &&
+                 dispatchShortcutAction(static_cast<CrossPointSettings::SHORT_PWRBTN>(sideShortcutAction))) {
+        return;
+      }
+    }
+  }
+
   // Home-key taps are consumed until their single- or double-tap action is
   // known.
   if (handleX4ProHomeKeyShortcuts()) {
@@ -2674,7 +2820,6 @@ void loop() {
 #if CROSSINK_APP_CAP_TOUCH
   // A delayed Home event is valid for this activity dispatch only. If an
   // unrelated gesture took priority, do not carry it into the next activity.
-  mappedInputManager.clearDeferredHomeGesture();
 #endif
   const unsigned long activityDuration = millis() - activityStartTime;
   if (!activityManager.requiresExclusiveStorageLoop() && SdDebugLog::active()) {

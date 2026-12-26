@@ -58,11 +58,11 @@ struct CrossPointSettings {
   std::string path;
   static bool isTwoFingerSwipeActionAvailable(uint8_t, bool, bool);
   static bool normalizeTwoFingerSwipeActions(CrossPointSettings&, uint8_t CrossPointSettings::* = nullptr);
-  bool loadFromFile();
+  bool loadFromFile(bool);
 } SETTINGS;
 ''' + function(settings, 'bool CrossPointSettings::isTwoFingerSwipeActionAvailable(') + '\n' + function(
         settings, 'bool CrossPointSettings::normalizeTwoFingerSwipeActions(') + r'''
-bool CrossPointSettings::loadFromFile() {
+bool CrossPointSettings::loadFromFile(bool) {
   assert(frontlight_test::writes == 0);  // Detection must not restore the light early.
   JsonDocument doc;
   std::ifstream input(path);
@@ -99,6 +99,7 @@ int main(int argc, char** argv) {
   frontlight_test::fitted = mode != "absent";
   frontlight_test::warmChannel = mode != "mono";
   SETTINGS.path = argv[2];
+  const struct { bool cleanSettingsPrimary; } bootFiles{true};
   const bool cablePreparation = std::string(argv[3]) == "charging";
   const bool restoreLightOn = std::string(argv[3]) != "off";
 ''' + '\n'.join(calls) + r'''
@@ -142,6 +143,10 @@ def run(cxx, arduinojson):
             [action['INCREASE_BRIGHTNESS']] * 4,  # Edge actions may share assignments.
             [255, action['NOT_SET'], action['HOME_READER'], action['DECREASE_FONT_SIZE']],
         ]
+        for direction in range(4):
+            swipe = [action['NOT_SET']] * 4
+            swipe[direction] = action['SEARCH_BOOK']
+            fixtures.append(swipe)
         edge_keys = ['leftEdgeUp', 'leftEdgeDown', 'rightEdgeUp', 'rightEdgeDown']
         two_keys = ['twoFingerSwipeUp', 'twoFingerSwipeDown', 'twoFingerSwipeLeft', 'twoFingerSwipeRight']
         boots = 0
@@ -149,7 +154,7 @@ def run(cxx, arduinojson):
             for light in ('on', 'off', 'charging'):
                 for values in fixtures:
                     saved = dict(zip(edge_keys, values))
-                    saved.update(zip(two_keys, fixtures[0]))
+                    saved.update(zip(two_keys, values if action['SEARCH_BOOK'] in values else fixtures[0]))
                     path = work / 'settings.json'
                     path.write_text(json.dumps(saved))
                     expected = dict(saved)

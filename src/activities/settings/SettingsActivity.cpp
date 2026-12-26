@@ -23,6 +23,9 @@
 #include "ClockOffsetActivity.h"
 #include "ClockSyncActivity.h"
 #include "CrossPointSettings.h"
+#if CROSSPOINT_DESSEN_APPS
+#include "util/HomeApps.h"
+#endif
 #include "CrossPointState.h"
 #include "DeviceCapabilities.h"
 #include "FilenameFontSystem.h"
@@ -57,6 +60,7 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "activities/util/OptionSelectionActivity.h"
 #include "components/CompactHeader.h"
+#include "components/DeviceUiPanelClass.h"
 #include "components/SettingsHelpText.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
@@ -391,6 +395,7 @@ void SettingsActivity::rebuildSettingsLists() {
   controlsTapsGesturesSettings.clear();
   controlsTwoFingerSwipeSettings.clear();
   controlsEdgeGestureSettings.clear();
+  controlsHapticsSettings.clear();
   systemSettings.clear();
   systemDeviceSettings.clear();
   systemAdvancedSettings.clear();
@@ -414,6 +419,10 @@ void SettingsActivity::rebuildSettingsLists() {
   dictionaryRegistry.refreshIfDirty();
   const auto allSettings = getSettingsList(needsFonts ? &sdFontSystem.registry() : nullptr, &dictionaryRegistry);
   displaySettings = buildGroupedDisplaySettingsList(allSettings);
+#if CROSSPOINT_DESSEN_APPS
+  if (SETTINGS.pluginsEnabled)
+    displaySettings.push_back(SettingInfo::Action(StrId::STR_HOME_LAUNCHER, SettingAction::HomeApp));
+#endif
 #ifndef SIMULATOR
   if (!CrossPointSettings::fadingFixSupported()) {
     displaySettings.erase(
@@ -449,10 +458,10 @@ void SettingsActivity::rebuildSettingsLists() {
   controlsTapsGesturesSettings = buildControlsTapsGesturesSettingsList(allSettings);
   controlsTwoFingerSwipeSettings = buildControlsTwoFingerSwipeSettingsList(allSettings);
   controlsEdgeGestureSettings = buildControlsEdgeGestureSettingsList(allSettings);
-  const bool hasPageTurnDirections = deviceSupportsPageTurnDirections(gpio);
-  const size_t expectedSideButtonCount = controlsSideButtonBaseCount +
-                                         (hasPageTurnDirections && SETTINGS.sideButtonOrientationAware ? 1u : 0u) +
-                                         (hasSideButtonChordSetting(allSettings) ? 1u : 0u);
+  controlsHapticsSettings = buildControlsHapticsSettingsList(allSettings);
+  const size_t expectedSideButtonCount = controlsSideButtonBaseCount + (SETTINGS.sideButtonOrientationAware ? 1u : 0u) +
+                                         (hasSideButtonChordSetting(allSettings) ? 1u : 0u) +
+                                         (deviceUsesMetalioFrontButtons() ? 3u : 0u);
   const bool hasFrontButtons = deviceHasFrontButtons();
   // Capability is constant for a given target; keep both device paths.
   // cppcheck-suppress knownConditionTrueFalse
@@ -460,9 +469,9 @@ void SettingsActivity::rebuildSettingsLists() {
     controlsFrontButtonSettings = buildControlsFrontButtonSettingsList(allSettings);
   }
   controlsSideButtonSettings = buildControlsSideButtonSettingsList(allSettings);
-  if (hasPageTurnDirections) pageTurnDirectionsSettings = buildPageTurnDirectionsSettingsList(allSettings);
+  pageTurnDirectionsSettings = buildPageTurnDirectionsSettingsList(allSettings);
 
-  // Front Buttons and Menu Navigation are both absent from touch-device menus.
+  // Front Buttons and Menu Navigation are absent on targets without remappable keys.
   const size_t expectedControlsCount = controlsParentBaseCount + SLIDE_SWITCH_SETTINGS_COUNT +
                                        // cppcheck-suppress knownConditionTrueFalse
                                        (hasFrontButtons ? 2u : 0u) + (gpio.hasHomeKey() ? 1u : 0u) +
@@ -470,8 +479,9 @@ void SettingsActivity::rebuildSettingsLists() {
                                        (hasSettingByName(allSettings, StrId::STR_TILT_PAGE_TURN_DIRECTION) ? 1u : 0u) +
                                        (hasSettingByName(allSettings, StrId::STR_TILT_NEXT_PAGE_ONLY) ? 1u : 0u) +
                                        (hasSettingByName(allSettings, StrId::STR_TILT_SENSITIVITY) ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_NEXT_PAGE) ? 1u : 0u);
-  const size_t frontDirectionCount = hasPageTurnDirections && SETTINGS.frontButtonOrientationAware ? 1u : 0u;
+                                       (hasSettingByName(allSettings, StrId::STR_NEXT_PAGE) ? 1u : 0u) +
+                                       (hasSettingByName(allSettings, StrId::STR_HAPTIC_PAGE_TURNS) ? 1u : 0u);
+  const size_t frontDirectionCount = SETTINGS.frontButtonOrientationAware ? 1u : 0u;
   // cppcheck-suppress knownConditionTrueFalse
   const size_t expectedFrontButtonCount = hasFrontButtons ? controlsFrontButtonCount + frontDirectionCount : 0u;
   if (controlsSettings.size() != expectedControlsCount ||
@@ -549,6 +559,9 @@ void SettingsActivity::setCurrentSettingsForCategory() {
         case SettingAction::ControlsEdgeGestures:
           currentSettings = &controlsEdgeGestureSettings;
           break;
+        case SettingAction::ControlsHaptics:
+          currentSettings = &controlsHapticsSettings;
+          break;
         default:
           currentSettings = &controlsSettings;
           break;
@@ -616,6 +629,8 @@ StrId SettingsActivity::activeSubmenuTitleId() const {
       return StrId::STR_TWO_FINGER_SWIPE;
     case SettingAction::ControlsEdgeGestures:
       return StrId::STR_EDGE_GESTURES;
+    case SettingAction::ControlsHaptics:
+      return StrId::STR_HAPTICS;
     case SettingAction::SystemDevice:
       return StrId::STR_SYSTEM_DEVICE;
     case SettingAction::SystemAdvanced:
@@ -1057,7 +1072,7 @@ void SettingsActivity::openStringEditor(const SettingInfo& setting) {
     initialText = reinterpret_cast<const char*>(&SETTINGS) + setting.stringOffset;
   }
   if (setting.nameId == StrId::STR_DEVICE_NAME && initialText.empty()) {
-    initialText = SETTINGS.getEffectiveDeviceName();
+    initialText = SETTINGS.getShortDeviceName();
   }
 
   const size_t maxLength = setting.stringMaxLen > 0 ? setting.stringMaxLen - 1 : 0;
@@ -1341,6 +1356,9 @@ void SettingsActivity::loop() {
 
   // Handle actions with early return
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    if (mappedInput.isCapacitiveFrontEdge(MappedInputManager::Button::Confirm, true)) {
+      haptic_feedback::touch();
+    }
     showSettingSelection = true;
     if (!isFileBrowserView() && selectedSettingIndex == 0) {
       enterCategory((selectedCategoryIndex < categoryCount - 1) ? (selectedCategoryIndex + 1) : 0);
@@ -1378,7 +1396,7 @@ void SettingsActivity::loop() {
   if (uiReady) {
     const fui::InputSnapshot snap = touchSnapshotFrom(mappedInput);
     if (snap.touchPressed || snap.touchReleased) {
-      const auto event = app.route(snap);
+      const auto event = routeUiWithHaptics(app, snap);
       // No pressed-state repaint here: it would cost a second e-ink refresh
       // per tap and paint a transient double pill on tab switches whose
       // erased black leaves a partial-refresh ghost.
@@ -1485,6 +1503,13 @@ void SettingsActivity::loop() {
       selectedSettingIndex = nextIndex;
     }
   }
+}
+
+void SettingsActivity::cancelForHomeReader() {
+  ActivityResult result{TtfRenderOptionsResult{ttfRenderingChanged}};
+  result.isCancelled = true;
+  setResult(std::move(result));
+  finish();
 }
 
 bool SettingsActivity::handleHomeGesture() {
@@ -1764,6 +1789,33 @@ void SettingsActivity::toggleCurrentSetting() {
         requestUpdate();
         return;
       }
+#if CROSSPOINT_DESSEN_APPS
+      case SettingAction::HomeApp: {
+        auto apps = scanHomeApps();
+        std::vector<std::string> options;
+        options.reserve(apps.size() + 1);
+        options.emplace_back(tr(STR_DEFAULT_VALUE));
+        int current = 0;
+        for (size_t i = 0; i < apps.size(); ++i) {
+          options.push_back(apps[i].title);
+          if (apps[i].appPath == SETTINGS.customHomeApp) current = static_cast<int>(i) + 1;
+        }
+        optionPopup.show(StrId::STR_HOME_LAUNCHER, options, current, [this, apps = std::move(apps)](int index) {
+          if (index < 0 || index > static_cast<int>(apps.size())) return;
+          if (index == 0)
+            SETTINGS.customHomeApp[0] = '\0';
+          else {
+            const auto& path = apps[index - 1].appPath;
+            if (path.size() >= sizeof(SETTINGS.customHomeApp) || !isInstalledDessenApp(path, true)) return;
+            memcpy(SETTINGS.customHomeApp, path.c_str(), path.size() + 1);
+          }
+          SETTINGS.saveToFile();
+          rebuildSettingsLists();
+        });
+        requestUpdate();
+        return;
+      }
+#endif
       case SettingAction::Plugins: {
         static constexpr StrId OPTIONS[] = {StrId::STR_ENABLED, StrId::STR_DISABLED, StrId::STR_CANCEL};
         optionPopup.show(StrId::STR_PLUGINS, OPTIONS, 3, SETTINGS.pluginsEnabled ? 0 : 1, [this](const int idx) {
@@ -1873,6 +1925,7 @@ void SettingsActivity::toggleCurrentSetting() {
       case SettingAction::ControlsTapsGestures:
       case SettingAction::ControlsTwoFingerSwipe:
       case SettingAction::ControlsEdgeGestures:
+      case SettingAction::ControlsHaptics:
       case SettingAction::SystemDevice:
       case SettingAction::SystemAdvanced:
       case SettingAction::SystemFilesCache:
@@ -2028,6 +2081,15 @@ void SettingsActivity::openIdleTimeThresholdPicker() {
 }
 
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
+#if CROSSPOINT_DESSEN_APPS
+  if (setting.action == SettingAction::HomeApp) {
+    std::string path = SETTINGS.customHomeApp;
+    const size_t end = path.find_last_of('/');
+    if (end == std::string::npos || end == 0) return tr(STR_DEFAULT_VALUE);
+    const size_t start = path.find_last_of('/', end - 1);
+    return start == std::string::npos ? tr(STR_DEFAULT_VALUE) : path.substr(start + 1, end - start - 1);
+  }
+#endif
   if (isPageGestureSettingDisabled(setting)) return tr(STR_DISABLED);
   if (setting.action == SettingAction::PrepareBooksCharging) {
     const auto& folder = APP_STATE.chargePreparationFolder;
@@ -2076,7 +2138,8 @@ void SettingsActivity::buildSettingsScreen(UiApp::ScreenType& screen) {
   const fui::Rect safe = screen.frame().safeRect();
   // Draw and lay out against the same header. The tab's top rule shares the
   // header's final underline pixel rather than leaving a second divider above it.
-  const Rect header = TouchHeaderBackButton::compactHeaderRect(renderer);
+  const Rect header = mappedInput.hasTouchHardware() ? TouchHeaderBackButton::compactHeaderRect(renderer)
+                                                     : CompactHeader::headerRect(renderer);
   const int tabTop = std::max<int>(safe.y, header.y + header.height - 1);
   setUiContentMargin(
       screen, renderer,
@@ -2104,7 +2167,7 @@ void SettingsActivity::buildSettingsScreen(UiApp::ScreenType& screen) {
         toggle.checked = settingsToggleChecked(setting);
         toggle.toggleAction = ACTION_ROW;
         toggle.toggleValue = static_cast<int16_t>(i);
-        screen.toggleRow(toggle);
+        drawUiToggleRow(screen, toggle);
       } else {
         const std::string value = settingValueText(setting);
         row.value = value.c_str();
@@ -2143,9 +2206,12 @@ void SettingsActivity::buildSettingsScreen(UiApp::ScreenType& screen) {
   tabProps.tabInset = fui::Insets{2, 2, 4, 2};
   tabProps.contentInset = fui::Insets{2, 4, 2, 4};
   const int16_t tabLineHeight = screen.target().lineHeight(screen.theme().smallText.font);
-  const int16_t preferredTabHeight =
-      mappedInput.hasTouch() ? TOUCH_TAB_BAR_HEIGHT : static_cast<int16_t>(metrics.tabBarHeight);
-  const int16_t tabBand = preferredTabHeight > tabLineHeight + 10 ? preferredTabHeight : tabLineHeight + 10;
+  const bool touchTabs = mappedInput.hasTouch();
+  const bool roomyTabs = touchTabs && device_ui::isRoomyPanel(renderer.getScreenWidth(), renderer.getScreenHeight());
+  const int16_t preferredTabHeight = touchTabs ? (roomyTabs ? TOUCH_TAB_BAR_HEIGHT + 10 : TOUCH_TAB_BAR_HEIGHT)
+                                               : static_cast<int16_t>(metrics.tabBarHeight);
+  const int16_t tabLineWithPadding = tabLineHeight + (roomyTabs ? 16 : 10);
+  const int16_t tabBand = std::max(preferredTabHeight, tabLineWithPadding);
   // Legacy Lyra two-state treatment: with the selection on the tab band, the
   // band fills gray and the active tab is a solid pill; with the selection
   // down in the list, the band is plain and the active tab keeps a gray box
@@ -2266,10 +2332,13 @@ void SettingsActivity::buildSettingsScreen(UiApp::ScreenType& screen) {
     const fui::BitmapRef directionIcon = swipeActionIcon(settings[i].nameId);
     const fui::BitmapRef endpointIcon = frontlightScheduleEndpointIcon(settings[i]);
     const fui::BitmapRef itemIcon = directionIcon ? directionIcon : endpointIcon;
-    const char* sectionLabel =
-        activeSubmenu == SettingAction::ControlsSideButtons
-            ? (settings[i].nameId == StrId::STR_DIR_LEFT ? leftUpLabel.c_str() : rightDownLabel.c_str())
-            : I18N.get(settings[i].nameId);
+    const char* sectionLabel = I18N.get(settings[i].nameId);
+    if (activeSubmenu == SettingAction::ControlsSideButtons) {
+      if (settings[i].nameId == StrId::STR_DIR_LEFT)
+        sectionLabel = deviceUsesMetalioFrontButtons() ? tr(STR_DIR_UP) : leftUpLabel.c_str();
+      if (settings[i].nameId == StrId::STR_DIR_RIGHT)
+        sectionLabel = deviceUsesMetalioFrontButtons() ? tr(STR_DIR_DOWN) : rightDownLabel.c_str();
+    }
     item.label = isSectionHeader ? uiListSectionHeaderLabel(values[i], sectionLabel)
                                  : (directionIcon ? "" : I18N.get(settings[i].nameId));
     item.icon = itemIcon;
@@ -2295,7 +2364,8 @@ void SettingsActivity::buildSettingsScreen(UiApp::ScreenType& screen) {
   // File Browser, reader menus, and the other list-style screens.
   props.labelText = screen.theme().bodyText;
   props.labelText.maxLines = 2;
-  if (activeSubmenu == SettingAction::ControlsSideButtons) {
+  if (activeSubmenu == SettingAction::ControlsSideButtons ||
+      (deviceUsesMetalioFrontButtons() && activeSubmenu == SettingAction::ControlsFrontButtons)) {
     props.headerText = screen.theme().smallText;
     props.headerText.bold = true;
   }

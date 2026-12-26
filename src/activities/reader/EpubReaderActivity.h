@@ -2,6 +2,7 @@
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/Section.h>
+#include <Epub/blocks/ImageBlock.h>
 #include <I18nKeys.h>
 #include <Memory.h>
 
@@ -21,10 +22,12 @@
 #include <optional>
 #include <string>
 
+#include "AutoPageTurnInterval.h"
 #include "BookLoadingFeedback.h"
 #include "BookPageEstimate.h"
 #include "BookReadingSpeed.h"
 #include "BookReadingStats.h"
+#include "BookSearchSelection.h"
 #include "BookmarkStore.h"
 #include "DailyReadingStats.h"
 #include "DeferredGrayscale.h"
@@ -80,10 +83,11 @@ class EpubReaderActivity final : public Activity {
   }
 #endif
   bool usesFullScreenReaderVerticalSwipes() const override { return true; }
+  bool allowFrontlightPanelGesture() const override { return !contentsLinkPreview.load(); }
 
   struct ReaderSettingsSnapshot {
     uint8_t fontFamily = 0;
-    uint8_t readerFontPointSize = 14;
+    uint8_t readerFontPointSize = DEFAULT_READER_POINT_SIZE;
     uint8_t lineHeightPercent = 100;
     uint8_t wordSpacing = 0;
     uint8_t characterSpacing = 5;
@@ -107,7 +111,7 @@ class EpubReaderActivity final : public Activity {
     uint8_t focusReadingEnabled = 0;
     uint8_t guideReadingEnabled = 0;
     uint8_t epubRenderMode = 0;
-    uint8_t indexingMethod = CrossPointSettings::INDEXING_FULL_SECTION;
+    uint8_t indexingMethod = CrossPointSettings::INDEXING_INCREMENTAL;
     char sdFontFamilyName[64] = "";
   };
 
@@ -143,6 +147,7 @@ class EpubReaderActivity final : public Activity {
   HeapByteBuffer prerenderBw;
   size_t prerenderBwBytes = 0;
   std::optional<PrerenderKey> preparedTextPage;
+  std::unique_ptr<Page> preparedPageData;
   int8_t prerenderTurnDirection = 0;
 #endif
   // The on-disk settings record also carries the dictionary family. Keeping it
@@ -183,7 +188,7 @@ class EpubReaderActivity final : public Activity {
   std::string pendingAnchor;
   std::string pendingFootnotePreviewAnchor;
   bool activeFootnotePreview = false;
-  bool contentsLinkPreview = false;
+  std::atomic<bool> contentsLinkPreview{false};
   int pagesUntilFullRefresh = 0;
   // A Sync Progress return can leave non-reader UI on the panel. This is a
   // one-shot clean base for its first image page; normal image-page cleanup
@@ -294,10 +299,12 @@ class EpubReaderActivity final : public Activity {
   bool finishRelayoutReaderMenu(bool invalidateLayout, bool needsExactPosition, bool jumping = false);
   bool advanceRelayoutPreview();
   void selectRelayoutPreviewPage(int target);
+  void handleReaderButtonShortcut(const ReaderButtonShortcuts::Result& side);
   void loopRelayoutWindow();
   bool finishIdleRelayoutWindow(uint32_t now);
   void turnRelayoutWindow(bool forward);
   bool advanceExactRelayout();
+  void discardRelayoutForJump();
   void discardRelayoutWindow(bool useExact);
   bool resolveRelayoutWindowForSave();
 
@@ -311,6 +318,7 @@ class EpubReaderActivity final : public Activity {
   static constexpr uint8_t HEAP_SHAPE_REDRAW_CLIP = 1U << 0;
   static constexpr uint8_t HEAP_SHAPE_REDRAW_DICT = 1U << 1;
   unsigned long lastPageTurnTime = 0UL;
+  AutoPageTurnDwell autoPageTurnDwell;
   std::atomic<unsigned long> pageTurnDuration{0};
   ManualPageTurnQueue pendingManualPageTurns;
   QueuedTurnRenderingState queuedTurnRendering;
@@ -413,7 +421,27 @@ class EpubReaderActivity final : public Activity {
   bool touchReaderPreviewAllocationAttempted = false;
 #endif
   uint16_t pendingClippingIndex = UINT16_MAX;
+  // Kept across a search result jump so Back from the chapter can show the same matches again.
+  BookSearchSelection bookSearchSelection;
+  // True from a search-result jump until the user turns a page or starts a new search;
+  // tells drawSearchHighlight() whether to look for the matched word on the current page.
+  std::atomic<bool> searchPreview{false};
+  void endSearchPreview();
+  // Retained for stepping and reopening the list.
+  std::string searchHighlightQuery;
+  // A search jump landed in a chapter that was still loading; resolveSearchHighlightOnJump()
+  // runs once that chapter's section is ready, instead of right away like a same-chapter jump.
+  bool pendingSearchHighlightResolve = false;
+  // Where the user was right before the first jump of the current search session (see
+  // captureSearchOrigin()/returnToSearchOrigin()). Only meaningful while a search session is
+  // active (searchPreview, or bookSearchSelection.listHits still held for reopening).
+  uint16_t searchOriginPage = 0;
+  uint16_t searchOriginSpine = 0;
+  int searchOriginPercent = 0;
+  uint16_t searchStartWord = 0;
+  uint8_t searchWordCount = 0;
   bool pendingScreenshot = false;
+  void takePendingScreenshot();
   static constexpr uint32_t NO_PENDING_SAVE_ERROR = static_cast<uint32_t>(StrId::_COUNT);
   std::atomic<uint32_t> pendingSyncSaveError{NO_PENDING_SAVE_ERROR};
   void queueProgressSaveError() {
@@ -486,6 +514,12 @@ class EpubReaderActivity final : public Activity {
   };
   std::array<NavigationDocumentProbe, 4> navigationDocumentProbes{};
 #if CROSSINK_APP_CAP_TOUCH
+  struct ImageTarget {
+    int x, y;
+    ImageBlock image;
+  };
+  std::vector<ImageTarget> imageTargets;
+
   ReaderPinchGesture pinchFontGesture;
   std::atomic<int> topStatusBarTapHeight{0};
   std::atomic<int> bottomStatusBarTapHeight{0};
@@ -594,6 +628,13 @@ class EpubReaderActivity final : public Activity {
   bool ensureGrayscaleStripScratch();
   void releaseGrayscaleStripScratch(bool force = false);
   void drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
+  void drawSearchHighlight(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
+  void resolveSearchHighlightOnJump(Section& section);
+  void jumpToSearchHit(const BookmarkResult& bm, bool resolveHighlight = true);
+  void stepSearchResult(bool forward);
+  void openSearchResultsList();
+  void captureSearchOrigin();
+  void returnToSearchOrigin();
   void renderStatusBar(bool onlyChapterCountBars = false) const;
   void refreshChapterCountStatusBars();
   int lastPresentedSpine = -1;
@@ -647,6 +688,7 @@ class EpubReaderActivity final : public Activity {
   // (used after a settings change re-paginates a chapter). Returns true if currentPage moved.
   bool isRelayoutCatchUpComplete() const;
   bool isRelayoutCatchUpComplete(const Section& candidate) const;
+  void clearDeferredReposition();
   bool applyDeferredReposition(bool resumeUsingMatchingCache, std::optional<uint16_t> alignedPage = std::nullopt);
   // Saves are suppressed while a footnote preview is on screen so the preview's own
   // position cannot overwrite the reader's. Set allowDuringFootnotePreview for the
@@ -736,7 +778,11 @@ class EpubReaderActivity final : public Activity {
   bool executeShortPowerButtonAction();
   bool executeLongPowerButtonAction();
   void handleClippingJump(const ClippingJumpResult& clipping);
-  bool handleTouchDictionaryLookup();
+  bool handleReaderLongPress();
+  bool openImageZoom(bool automatic = false, int x = -1, int y = -1);
+#if !CROSSINK_APP_CAP_TOUCH
+  std::unique_ptr<ImageBlock> largestImage;
+#endif
   void openWordSelect(bool framebufferContainsPage, int initialTouchX = -1, int initialTouchY = -1,
                       bool autoLookupInitialWord = false);
   std::unique_ptr<Page> reloadDictionaryLookupPage(int pageOffset = 0);
@@ -857,7 +903,7 @@ class EpubReaderActivity final : public Activity {
     openReaderMenu();
     return true;
   }
-  bool handleShortcutAction(uint8_t action) override;
+  bool handleShortcutAction(uint8_t action, bool fromTouch = false) override;
   std::string getCurrentBookPath() const override { return epub ? epub->getPath() : std::string{}; }
   std::string getCurrentBookTitle() const override { return epub ? epub->getTitle() : std::string{}; }
   bool getFrontlightPanelBookDetails(FrontlightPanelBookDetails& details) override;

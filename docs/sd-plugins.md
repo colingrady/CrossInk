@@ -50,6 +50,67 @@ You can download the Hub itself from
 [Plugin Hub releases](https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases)
 if its on-reader download is unavailable.
 
+## Dessen apps and custom Home launchers
+
+A plugin with a compatible Dessen `app.bin` and `manifest.json` can run on the reader.
+An installed manifest with `"home": true` also makes that app available under
+**Settings > Display > Home Launcher**, while Plugins is enabled. The default is
+the built-in CrossInk Home. Hold Back for a second or long-press the top-left
+header area on touch readers to return to the built-in Home. Invalid, missing,
+quarantined or out-of-memory apps fall back without replacing the factory theme.
+Disable Plugins to prevent app execution.
+
+Apps run inside the Dessen interpreter. They can access files in their own app
+folder and ordinary user-visible SD files, and use the existing bounded plugin
+network transport, so install apps only from sources you trust. Firmware
+settings, credentials, system paths and other plugin directories are protected.
+An app's manifest, executable, and installation markers cannot be overwritten
+by the app itself. Existing declarative catalog and event plugins are unchanged.
+
+### Reading stats for Dessen apps
+
+When **Track Reading Stats** is enabled, a Dessen app can read a summary
+of your reading activity. Install only apps you trust. This summary contains
+no titles, paths, account information or individual session times.
+The underlying stats files remain private.
+Apps cannot change the counters. As on the built-in stats screen, the first
+read may initialize storage or migrate older stats to the current format.
+
+Use the existing Dessen file API to request a virtual resource. No file needs
+to be added to the card.
+
+```c
+static const char path[] = "/.crossink/reading-stats-v1";
+unsigned char stats[124];
+int n = dsn_fs_read(path, sizeof(path) - 1, stats, sizeof(stats));
+```
+
+Only parse a result of exactly 124 bytes. Multi-byte fields are unsigned,
+little endian. The first request captures one snapshot per app launch.
+
+| Byte offset | Size | Meaning |
+| --- | --- | --- |
+| 0 | 2 | Local year |
+| 2, 3 | 1 each | Month and day, starting at 1 |
+| 4 | 1 | Weekday, Monday 0 through Sunday 6 |
+| 5 | 1 | Number of days in the preceding month |
+| 6, 8 | 2 each | Current and best streak in days |
+| 10 | 2 | Reserved, zero |
+| 12 | 112 | 28 daily totals in seconds, four bytes each, oldest first. Today starts at byte 120. |
+
+Daily time uses this reader's local calendar and includes accepted time still
+in memory. A day without a counter returns zero. Streaks use CrossInk's
+local history plus the saved sync calendar when available, so they may
+include activity outside the chart or on other readers.
+
+Turning off **Track Reading Stats** returns `DSN_ERR_DENIED`, even for
+a previously captured snapshot. An undersized buffer returns
+`DSN_ERR_TOO_BIG`. An unavailable clock returns
+`DSN_ERR_UNAVAILABLE`, and a storage failure returns `DSN_ERR_IO`. Older
+CrossInk builds may return `DSN_ERR_DENIED`. Only the exact path above works
+through `dsn_fs_read`. The resource does not support writing, listing or
+partial reads.
+
 ## Open and set up a plugin
 
 ### On the reader

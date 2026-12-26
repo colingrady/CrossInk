@@ -9,6 +9,7 @@
 #include <functional>
 
 #include "CrossPointSettings.h"
+#include "DeviceCapabilities.h"
 
 class OptionPopup;
 
@@ -63,12 +64,14 @@ inline constexpr std::array<StrId, CrossPointSettings::QUICK_ACTION_SLOT_ACTION_
 
 // Shared display order for shortcut pickers. The values remain the persisted
 // SHORT_PWRBTN IDs; only their presentation order is centralized here.
-inline constexpr std::array<CrossPointSettings::SHORT_PWRBTN, 38> shortcutActionOrder = {
+inline constexpr std::array<CrossPointSettings::SHORT_PWRBTN, 40> shortcutActionOrder = {
     CrossPointSettings::IGNORE,
     CrossPointSettings::SLEEP,
     CrossPointSettings::PAGE_TURN,
     CrossPointSettings::PREVIOUS_PAGE,
     CrossPointSettings::SELECT_CHAPTER,
+    CrossPointSettings::SEARCH_BOOK,
+    CrossPointSettings::ZOOM_IMAGE,
     CrossPointSettings::ROTATE_CCW,
     CrossPointSettings::ROTATE_CW,
     CrossPointSettings::ROTATE_FLIP,
@@ -110,6 +113,7 @@ inline bool isActionAvailable(const uint8_t action) {
   if (action == CrossPointSettings::READING_STATS && !SETTINGS.shouldTrackReadingStats()) return false;
   if (action == CrossPointSettings::PREVIOUS_PAGE || action == CrossPointSettings::NEARBY_POSITION_SYNC ||
       action == CrossPointSettings::LIBRARY || action == CrossPointSettings::SELECT_CHAPTER ||
+      action == CrossPointSettings::SEARCH_BOOK || action == CrossPointSettings::ZOOM_IMAGE ||
       action == CrossPointSettings::ROTATE_FLIP || action == CrossPointSettings::ROTATE_CCW ||
       action == CrossPointSettings::ROTATE_CW)
     return true;
@@ -146,6 +150,8 @@ inline StrId actionLabel(const uint8_t action) {
   if (action == CrossPointSettings::HOME_READER) return StrId::STR_HOME_READER;
   if (action == CrossPointSettings::BACK_HOME) return StrId::STR_BACK_HOME;
   if (action == CrossPointSettings::SELECT_CHAPTER) return StrId::STR_SELECT_CHAPTER;
+  if (action == CrossPointSettings::SEARCH_BOOK) return StrId::STR_SEARCH_BOOK;
+  if (action == CrossPointSettings::ZOOM_IMAGE) return StrId::STR_ZOOM_IMAGE;
   if (action == CrossPointSettings::ROTATE_CCW) return StrId::STR_ROTATE_CCW;
   if (action == CrossPointSettings::ROTATE_CW) return StrId::STR_ROTATE_CW;
   if (action == CrossPointSettings::ROTATE_FLIP) return StrId::STR_ROTATE_FLIP;
@@ -156,7 +162,7 @@ inline void synchronize(CrossPointSettings& settings, Trigger preferred = Trigge
   const bool shortPower = settings.shortPwrBtn == CrossPointSettings::QUICK_ACTIONS;
   const bool longPower = settings.longPwrBtn == CrossPointSettings::QUICK_ACTIONS;
   const bool longBack = settings.longPressBackAction == CrossPointSettings::LONG_MENU_QUICK_ACTIONS;
-  const bool longMenu = settings.longPressMenuAction == CrossPointSettings::LONG_MENU_QUICK_ACTIONS;
+  const bool longMenu = settings.effectiveLongPressMenuAction() == CrossPointSettings::LONG_MENU_QUICK_ACTIONS;
   const bool powerUp = settings.powerChordAction == CrossPointSettings::CHORD_QUICK_ACTIONS;
   const bool upDown = settings.sideButtonChordAction == CrossPointSettings::CHORD_QUICK_ACTIONS;
   const bool tapHome = settings.homeButtonTapAction == CrossPointSettings::QUICK_ACTIONS;
@@ -169,6 +175,9 @@ inline void synchronize(CrossPointSettings& settings, Trigger preferred = Trigge
 
   const bool frontLeftLong = settings.frontButtonLeftLong == CrossPointSettings::QUICK_ACTIONS;
   const bool frontRightLong = settings.frontButtonRightLong == CrossPointSettings::QUICK_ACTIONS;
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    if (preferred == Trigger::LongMenu) preferred = Trigger::None;
+  }
   Trigger owner = preferred;
   if (owner == Trigger::None) {
     if (shortPower)
@@ -226,6 +235,9 @@ inline void synchronize(CrossPointSettings& settings, Trigger preferred = Trigge
 }
 
 inline void applyTrigger(CrossPointSettings& settings, const Trigger trigger) {
+  if constexpr (deviceUsesMetalioFrontButtons()) {
+    if (trigger == Trigger::LongMenu) return;
+  }
   if (settings.frontButtonLeftLong == CrossPointSettings::QUICK_ACTIONS)
     settings.frontButtonLeftLong = CrossPointSettings::IGNORE;
   if (settings.frontButtonRightLong == CrossPointSettings::QUICK_ACTIONS)
@@ -235,7 +247,7 @@ inline void applyTrigger(CrossPointSettings& settings, const Trigger trigger) {
   if (settings.longPressBackAction == CrossPointSettings::LONG_MENU_QUICK_ACTIONS) {
     settings.longPressBackAction = CrossPointSettings::LONG_MENU_OFF;
   }
-  if (settings.longPressMenuAction == CrossPointSettings::LONG_MENU_QUICK_ACTIONS) {
+  if (settings.effectiveLongPressMenuAction() == CrossPointSettings::LONG_MENU_QUICK_ACTIONS) {
     settings.longPressMenuAction = CrossPointSettings::LONG_MENU_OFF;
   }
   if (settings.powerChordAction == CrossPointSettings::CHORD_QUICK_ACTIONS) {

@@ -1,13 +1,13 @@
 #include "ControlsOptionsActivity.h"
 
 #include <GfxRenderer.h>
-#include <HalGPIO.h>
 #include <I18n.h>
 
 #include <algorithm>
 #include <iterator>
 
 #include "CrossPointSettings.h"
+#include "DeviceCapabilities.h"
 #include "MappedInputManager.h"
 #include "QuickActions.h"
 #include "SettingsList.h"
@@ -103,23 +103,21 @@ void ControlsOptionsActivity::rebuildSettingsList() {
   tapsGesturesSettings = buildControlsTapsGesturesSettingsList(allSettings);
   twoFingerSwipeSettings = buildControlsTwoFingerSwipeSettingsList(allSettings);
   edgeGestureSettings = buildControlsEdgeGestureSettingsList(allSettings);
-#if CROSSINK_APP_CAP_TOUCH
-  if (!gpio.hasTouch()) {
+  hapticsSettings = buildControlsHapticsSettingsList(allSettings);
+  // Match the parent menu and global Settings: Metalio has remappable
+  // bezel buttons even while its touchscreen is available.
+  // cppcheck-suppress knownConditionTrueFalse
+  if (deviceHasFrontButtons()) {
     frontButtonSettings = buildControlsFrontButtonSettingsList(allSettings);
   }
-#else
-  frontButtonSettings = buildControlsFrontButtonSettingsList(allSettings);
-#endif
   sideButtonSettings = buildControlsSideButtonSettingsList(allSettings);
-  if (deviceSupportsPageTurnDirections(gpio))
-    pageTurnDirectionsSettings = buildPageTurnDirectionsSettingsList(allSettings);
+  pageTurnDirectionsSettings = buildPageTurnDirectionsSettingsList(allSettings);
 
   setCurrentSettings();
   selectedIndex = 0;
 }
 
 void ControlsOptionsActivity::refreshOrientationOptions(uint8_t CrossPointSettings::* field) {
-  if (!deviceSupportsPageTurnDirections(gpio)) return;
   if (field == &CrossPointSettings::frontButtonOrientationAware) {
     frontButtonSettings = buildControlsFrontButtonSettingsList(getSettingsList());
   } else if (field == &CrossPointSettings::sideButtonOrientationAware) {
@@ -156,6 +154,9 @@ void ControlsOptionsActivity::setCurrentSettings() {
     case SettingAction::ControlsEdgeGestures:
       currentSettings = &edgeGestureSettings;
       break;
+    case SettingAction::ControlsHaptics:
+      currentSettings = &hapticsSettings;
+      break;
     default:
       currentSettings = &settings;
       break;
@@ -181,6 +182,8 @@ StrId ControlsOptionsActivity::activeSubmenuTitleId() const {
       return StrId::STR_TWO_FINGER_SWIPE;
     case SettingAction::ControlsEdgeGestures:
       return StrId::STR_EDGE_GESTURES;
+    case SettingAction::ControlsHaptics:
+      return StrId::STR_HAPTICS;
     default:
       return StrId::STR_NONE_OPT;
   }
@@ -338,7 +341,7 @@ void ControlsOptionsActivity::loop() {
   if (uiReady) {
     const fui::InputSnapshot snap = touchSnapshotFrom(mappedInput);
     if (snap.touchPressed || snap.touchReleased) {
-      const auto event = app.route(snap);
+      const auto event = routeUiWithHaptics(app, snap);
       if (app.invalidated()) requestUpdate();
       if (event) return;
     }
@@ -368,6 +371,9 @@ void ControlsOptionsActivity::loop() {
   });
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    if (mappedInput.isCapacitiveFrontEdge(MappedInputManager::Button::Confirm, true)) {
+      haptic_feedback::touch();
+    }
     toggleCurrentSetting();
     requestUpdate();
     return;
@@ -481,7 +487,8 @@ void ControlsOptionsActivity::buildOptionsScreen(UiApp::ScreenType& screen) {
   props.valueInset = 8;
   props.labelText = screen.theme().bodyText;
   props.labelText.maxLines = 2;
-  if (activeSubmenu == SettingAction::ControlsSideButtons) {
+  if (activeSubmenu == SettingAction::ControlsSideButtons ||
+      (deviceUsesMetalioFrontButtons() && activeSubmenu == SettingAction::ControlsFrontButtons)) {
     props.headerText = screen.theme().smallText;
     props.headerText.bold = true;
   }

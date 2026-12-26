@@ -59,6 +59,9 @@ void adjustDateByDays(uint16_t& year, uint8_t& month, uint8_t& day, const int da
 }  // namespace
 
 void HalClock::begin() {
+  // Allocate ESP-IDF's persistent time locks early, before reader allocations
+  // can turn them into holes in the largest free internal-memory block.
+  (void)time(nullptr);
   _available = _sdkRtc.begin();
   LOG_INF("CLK", _available ? "SDK RTC found" : "RTC not found");
 }
@@ -199,7 +202,14 @@ bool HalClock::writeDateTimeToRTC(uint16_t year, uint8_t month, uint8_t day, uin
   dt.hour = hour;
   dt.minute = minute;
   dt.second = second;
-  if (!_sdkRtc.set(dt)) {
+  bool wroteRtc = _sdkRtc.set(dt);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (!wroteRtc) {
+    delay(10);
+    wroteRtc = _sdkRtc.set(dt);
+  }
+#endif
+  if (!wroteRtc) {
     LOG_ERR("CLK", "Failed to write date/time to SDK RTC");
     return false;
   }

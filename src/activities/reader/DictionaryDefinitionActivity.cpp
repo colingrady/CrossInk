@@ -22,6 +22,7 @@
 #include "Memory.h"
 #include "ReaderRefreshScope.h"
 #include "SdCardFontSystem.h"
+#include "components/TouchActionButtons.h"
 #include "components/UITheme.h"
 #if CROSSINK_APP_CAP_TOUCH
 #include "components/UiAppHelpers.h"
@@ -45,7 +46,7 @@ Rect dictionaryHeaderRect(const GfxRenderer& renderer, const int contentX, const
 
 static constexpr char kBullet[] = "- ";
 static constexpr const char kEtymologyTreeMarker[] = "Etymology tree";
-static constexpr int kDictionarySwitchTouchHeight = 56;
+static constexpr int kDictionarySwitchTouchHeight = TouchActionButtons::kDefaultHeight;
 #if CROSSINK_APP_CAP_TOUCH
 static constexpr unsigned long kTouchDefinitionLookupHoldMs = 1000;
 static constexpr int kDictionaryCloseTouchSize = 48;
@@ -449,7 +450,11 @@ void DictionaryDefinitionActivity::redrawModalBackground() {
 }
 
 void DictionaryDefinitionActivity::displayModalBuffer() {
-  renderer.displayBuffer(modalCleanRefreshNeeded_ ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  if (modalCleanRefreshNeeded_) {
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  } else {
+    ReaderUtils::displayTextSelection(renderer);
+  }
   modalCleanRefreshNeeded_ = false;
 }
 
@@ -1763,11 +1768,7 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
 
     DictUtils::drawWordSelectButtonHints(renderer, mappedInput, navigator);
     wordSelectHintsVisible_ = true;
-    if (modalCleanRefreshNeeded_) {
-      displayModalBuffer();
-    } else {
-      ReaderUtils::displayTextSelection(renderer);
-    }
+    displayModalBuffer();
 
     prevHighlightIdx_ = currIdx;
     nextRenderMode_ = snapshotPrimed ? RenderMode::Differential : RenderMode::FullPage;

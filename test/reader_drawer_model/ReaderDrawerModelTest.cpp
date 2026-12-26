@@ -111,15 +111,16 @@ TEST(ReaderDrawerModel, CatalogOrderAndConditionalRowsMatchTouchDesign) {
   EXPECT_EQ(layout.items[4], ReaderDrawerCatalogItem::Hyphenation);
 
   const auto& minimalMore = minimal[static_cast<size_t>(ReaderDrawerTab::More)];
-  EXPECT_EQ(minimalMore.count, 3);
+  EXPECT_EQ(minimalMore.count, 4);
   EXPECT_EQ(minimalMore.items[0], ReaderDrawerCatalogItem::SelectChapter);
-  EXPECT_EQ(minimalMore.items[2], ReaderDrawerCatalogItem::AutoPageTurn);
+  EXPECT_EQ(minimalMore.items[2], ReaderDrawerCatalogItem::SearchBook);
+  EXPECT_EQ(minimalMore.items[3], ReaderDrawerCatalogItem::AutoPageTurn);
 
   ReaderDrawerAvailability stableAvailable{};
   stableAvailable.hasStablePageNumbers = true;
   const ReaderDrawerCatalog stableCatalog = makeReaderDrawerCatalog(stableAvailable);
   const auto& stableMore = stableCatalog[static_cast<size_t>(ReaderDrawerTab::More)];
-  EXPECT_EQ(stableMore.count, 4);
+  EXPECT_EQ(stableMore.count, 5);
   EXPECT_EQ(stableMore.items[1], ReaderDrawerCatalogItem::GoToPercent);
   EXPECT_EQ(stableMore.items[2], ReaderDrawerCatalogItem::GoToStablePage);
 
@@ -130,13 +131,14 @@ TEST(ReaderDrawerModel, CatalogOrderAndConditionalRowsMatchTouchDesign) {
 
   const ReaderDrawerCatalog complete = makeReaderDrawerCatalog({true, true, true, true, true, true});
   const auto& more = complete[static_cast<size_t>(ReaderDrawerTab::More)];
-  EXPECT_EQ(more.count, 7);
+  EXPECT_EQ(more.count, 8);
   EXPECT_EQ(more.items[0], ReaderDrawerCatalogItem::Lookup);
   EXPECT_EQ(more.items[1], ReaderDrawerCatalogItem::LookupHistory);
   EXPECT_EQ(more.items[2], ReaderDrawerCatalogItem::SelectChapter);
   EXPECT_EQ(more.items[3], ReaderDrawerCatalogItem::GoToPercent);
   EXPECT_EQ(more.items[4], ReaderDrawerCatalogItem::GoToStablePage);
-  EXPECT_EQ(more.items[5], ReaderDrawerCatalogItem::AutoPageTurn);
+  EXPECT_EQ(more.items[5], ReaderDrawerCatalogItem::SearchBook);
+  EXPECT_EQ(more.items[6], ReaderDrawerCatalogItem::AutoPageTurn);
 
   const auto& location = complete[static_cast<size_t>(ReaderDrawerTab::Location)];
   EXPECT_EQ(location.count, 7);
@@ -157,12 +159,26 @@ TEST(ReaderDrawerModel, CatalogOrderAndConditionalRowsMatchTouchDesign) {
   EXPECT_EQ(settings.items[10], ReaderDrawerCatalogItem::ResetBookReaderSettings);
 }
 
+TEST(ReaderDrawerModel, IndexingChoiceOnlyAvailableWithoutPsram) {
+  ReaderDrawerAvailability available{};
+  for (const bool canSelect : {false, true}) {
+    available.fullSectionIndexingAvailable = canSelect;
+    const auto catalog = makeReaderDrawerCatalog(available);
+    const auto& settings = catalog[static_cast<size_t>(ReaderDrawerTab::Settings)];
+    bool found = false;
+    for (size_t i = 0; i < settings.count; ++i) {
+      found |= settings.items[i] == ReaderDrawerCatalogItem::IndexingMethod;
+    }
+    EXPECT_EQ(found, canSelect);
+  }
+}
+
 TEST(ReaderDrawerModel, StatsRowsFollowGlobalAndBookTrackingChoices) {
   ReaderDrawerAvailability available{};
   available.buttonDevice = true;
   available.bookStatsEnabled = false;
   auto catalog = makeReaderDrawerCatalog(available);
-  EXPECT_EQ(catalog[static_cast<size_t>(ReaderDrawerTab::More)].count, 3);
+  EXPECT_EQ(catalog[static_cast<size_t>(ReaderDrawerTab::More)].count, 4);
   const auto& settings = catalog[static_cast<size_t>(ReaderDrawerTab::Settings)];
   EXPECT_EQ(settings.items[6], ReaderDrawerCatalogItem::TrackBookStats);
   EXPECT_EQ(settings.items[settings.count - 1], ReaderDrawerCatalogItem::ResetBookReaderSettings);
@@ -198,8 +214,8 @@ TEST(ReaderDrawerModel, ButtonDevicesRestoreStatsAndTransfersInTheirTabs) {
   available.buttonDevice = true;
   const ReaderDrawerCatalog catalog = makeReaderDrawerCatalog(available);
   const auto& more = catalog[static_cast<size_t>(ReaderDrawerTab::More)];
-  EXPECT_EQ(more.count, 4);
-  EXPECT_EQ(more.items[3], ReaderDrawerCatalogItem::ReadingStats);
+  EXPECT_EQ(more.count, 5);
+  EXPECT_EQ(more.items[4], ReaderDrawerCatalogItem::ReadingStats);
 
   const auto& location = catalog[static_cast<size_t>(ReaderDrawerTab::Location)];
   EXPECT_EQ(location.count, 7);
@@ -391,6 +407,35 @@ TEST(ReaderDrawerModel, AutoPageTurnOffKeepsEveryExistingIntervalSelectable) {
   EXPECT_EQ(secondsFor(LAST_SLOT + 1), MAX_SECONDS);
 }
 
+TEST(AutoPageTurnDwell, GivesAnInProgressGestureAndItsReleasePriorityOverTheTimer) {
+  constexpr unsigned long interval = 5000;
+  AutoPageTurnDwell dwell;
+  dwell.noteTouch(1000);
+  EXPECT_FALSE(dwell.isDue(6099, interval, 1000, 1100));
+  EXPECT_TRUE(dwell.isDue(6100, interval, 1000, 1100));
+
+  // The auto deadline hits between the beginning and end of a right swipe.
+  dwell.noteTouch(6050);
+  dwell.noteTouch(6100);
+  EXPECT_FALSE(dwell.isDue(6100, interval, 1000, 1100));
+  dwell.noteTouch(6200);
+
+  // Even an unrecognized release does not produce an immediate auto turn.
+  EXPECT_FALSE(dwell.isDue(11199, interval, 1000, 1100));
+  EXPECT_TRUE(dwell.isDue(11200, interval, 1000, 1100));
+  // A manual turn and the subsequent repaint can move the deadline further.
+  EXPECT_FALSE(dwell.isDue(11549, interval, 6200, 6550));
+  EXPECT_TRUE(dwell.isDue(11550, interval, 6200, 6550));
+}
+
+TEST(AutoPageTurnDwell, SurvivesMillisWraparound) {
+  constexpr auto beforeWrap = ~0UL - 50;
+  AutoPageTurnDwell dwell;
+  dwell.noteTouch(beforeWrap);
+  EXPECT_FALSE(dwell.isDue(48, 100, beforeWrap - 100, beforeWrap - 100));
+  EXPECT_TRUE(dwell.isDue(49, 100, beforeWrap - 100, beforeWrap - 100));
+}
+
 TEST(TxtLineSpacingFit, FitsOnlyFullPagesWithSmallPositiveGap) {
   using txt_line_spacing::gap;
   EXPECT_EQ(gap(601, 588, 20, 25, true), 13);
@@ -407,4 +452,36 @@ TEST(TxtLineSpacingFit, DistributesRemainderWithoutMovingTheFirstLineOrGrowingLa
   EXPECT_EQ(extraAfter(1, 4, 8), 3);
   EXPECT_EQ(extraAfter(2, 4, 8), 3);
   EXPECT_EQ(extraAfter(3, 4, 8), 0);
+}
+
+TEST(ReaderDrawerModel, TransientPreviewHidesBookSearch) {
+  ReaderDrawerAvailability available{};
+  available.canSearchBook = false;
+  const auto catalog = makeReaderDrawerCatalog(available);
+  const auto& more = catalog[static_cast<size_t>(ReaderDrawerTab::More)];
+  for (size_t i = 0; i < more.count; ++i) EXPECT_NE(more.items[i], ReaderDrawerCatalogItem::SearchBook);
+}
+
+TEST(ReaderDrawerModel, ZoomImageAppearsFirstOnlyForZoomableVisiblePages) {
+  for (const bool buttonDevice : {false, true}) {
+    ReaderDrawerAvailability available{};
+    available.buttonDevice = buttonDevice;
+    available.hasDictionary = true;
+    available.hasFootnotes = true;
+    available.hasStablePageNumbers = true;
+    const auto tab = static_cast<size_t>(ReaderDrawerTab::More);
+    const auto textPage = makeReaderDrawerCatalog(available)[tab];
+    for (size_t i = 0; i < textPage.count; ++i) EXPECT_NE(textPage.items[i], ReaderDrawerCatalogItem::ZoomImage);
+
+    available.canZoomImage = true;
+    const auto imagePage = makeReaderDrawerCatalog(available)[tab];
+    ASSERT_EQ(imagePage.count, textPage.count + 1);
+    EXPECT_EQ(imagePage.items[0], ReaderDrawerCatalogItem::ZoomImage);
+    for (size_t i = 0; i < textPage.count; ++i) EXPECT_EQ(imagePage.items[i + 1], textPage.items[i]);
+
+    available.canZoomImage = false;
+    const auto nextPage = makeReaderDrawerCatalog(available)[tab];
+    EXPECT_EQ(nextPage.count, textPage.count);
+    EXPECT_EQ(nextPage.items, textPage.items);
+  }
 }
