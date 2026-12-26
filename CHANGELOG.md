@@ -43,6 +43,7 @@
 - On touch readers, the Dashboard theme uses the full screen height for a progress bar and the book's author on Home and the sleep screen. Average session time replaces the progress figure beside the cover.
 - Make Back and the + and − buttons easier to tap in reader settings, especially on Metalio 4 Plus.
 - On X4 Pro, open the Frontlight drawer faster without flashing the whole screen over a book ([Discussion #1069](https://github.com/uxjulia/CrossInk/discussions/1069) by Colin Grady).
+- Draw the first page sooner with scalable fonts on PSRAM readers, and switch between fonts faster, especially after several fonts have been used ([Discussion #1064](https://github.com/uxjulia/CrossInk/discussions/1064) by Colin Grady).
 
 ### Fixed
 
