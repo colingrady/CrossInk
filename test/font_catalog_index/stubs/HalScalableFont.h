@@ -11,6 +11,8 @@ class HalScalableFont {
     uint16_t weight = 400;
   };
   static inline unsigned inspections = 0;
+  static inline unsigned forgets = 0;
+  static void forgetRemembered() { ++forgets; }
   static bool inspectFile(const char* path, Info& info, bool* unavailable = nullptr) {
     ++inspections;
     if (unavailable) *unavailable = false;

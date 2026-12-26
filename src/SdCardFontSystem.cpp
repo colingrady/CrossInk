@@ -153,6 +153,9 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer) {
   // contents on disk may have changed (e.g. user re-uploaded a new build).
   bool registryWasDirty = registryDirty_.load(std::memory_order_acquire) || fontReloadPending_ ||
                           loadedRegistryRevision_ != registry_.revision();
+#if CROSSINK_SCALABLE_FONTS
+  registryWasDirty = registryWasDirty || manager_.needsReopen();
+#endif
 
   const char* wantedFamily = SETTINGS.sdFontFamilyName;
   const std::string& currentFamily = manager_.currentFamilyName();

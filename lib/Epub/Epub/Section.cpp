@@ -74,6 +74,12 @@ shaping_recovery::Readiness shapingReadiness() {
   return {ESP.getFreeHeap(), ESP.getMaxAllocHeap(), flash};
 }
 
+bool fontReadyForLayout(const GfxRenderer& renderer, const int fontId) {
+  if (renderer.prepareFontForLayout(fontId)) return true;
+  LOG_ERR("SCT", "Reader font style unavailable; not building a layout");
+  return false;
+}
+
 bool writeShapingStamp(HalFile& output, const shaping_recovery::Failures& failures,
                        const shaping_recovery::Readiness& readiness) {
   const uint32_t flags = uint32_t(failures.degraded) | (uint32_t(readiness.flash) << 1) |
@@ -824,6 +830,7 @@ bool Section::discardRelayoutPreview() const {
 bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::function<void()>& popupFn,
                                 bool* imagesWereSuppressed, bool* layoutAbortedForLowMemory,
                                 const SectionBuildOptions buildOptions) {
+  if (!fontReadyForLayout(renderer, spec.fontId)) return false;
   const bool relayoutPreview = buildOptions.relayoutPreviewParagraph != 0;
   if (relayoutPreview &&
       (!buildOptions.previewMaxPages || buildOptions.previewAnchor || !hasHtmlCache() || !discardRelayoutPreview()))
@@ -1304,6 +1311,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const SectionBuildOptions
     return true;
   };
   if (cancelBuild()) return false;
+  if (!fontReadyForLayout(renderer, spec.fontId)) return false;
 
   const int fontId = spec.fontId;
   const float lineCompression = spec.lineCompression;
@@ -1578,6 +1586,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const SectionBuildOptions
   }
 
   BuildContext* ctxPtr = ctx.get();
+  ctx->fontId = fontId;
   ctx->parser = makeUniqueNoThrow<ChapterHtmlSlimParser>(
       *epub, ctxPtr->parsePath, renderer, fontId, lineCompression, extraParagraphSpacing, forceParagraphIndents,
       paragraphAlignment, viewportWidth, viewportHeight, hyphenationEnabled, focusReadingEnabled, guideReadingEnabled,
@@ -1680,6 +1689,14 @@ void Section::logFirstPageChapterStaging() const {
 bool Section::buildSomeMore(const int maxPages, const bool singleParseStep) {
   if (!build_ || !build_->parser) {
     LOG_ERR("SCT", "buildSomeMore called with no active build");
+    return false;
+  }
+  // A dictionary lookup can reload the reader font while this build is paused.
+  if (!fontReadyForLayout(renderer, build_->fontId)) {
+    if (builtPageCount_ > 0 || partial_)
+      suspendBuild();
+    else
+      abandonBuild();
     return false;
   }
   // Pace on pages laid out by THIS build, not pageCount: during a rebuild over a partial,

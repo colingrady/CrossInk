@@ -109,6 +109,8 @@ class SdCardFontManager {
   }
 
 #if CROSSINK_SCALABLE_FONTS
+  // A style's postponed outlines could not be read, so the family must reload.
+  bool needsReopen() const;
   // Update the resident faces without rereading their TTF files. Existing
   // renderer registrations are replaced because metrics and cache identity
   // depend on these options.

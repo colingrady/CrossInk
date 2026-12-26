@@ -277,6 +277,22 @@ class GfxRenderer {
     }
     return false;
   }
+  // Call before saving a layout. A style that cannot be read would be measured
+  // with the regular face, and those widths must never reach a page cache.
+  bool prepareFontForLayout(int fontId) const {
+#if CROSSINK_SCALABLE_FONTS
+    const auto font = fontMap.find(fontId);
+    if (font == fontMap.end()) return true;
+    for (auto style :
+         {EpdFontFamily::REGULAR, EpdFontFamily::BOLD, EpdFontFamily::ITALIC, EpdFontFamily::BOLD_ITALIC}) {
+      const auto* data = font->second.getData(style);
+      if (data->prepareHandler && !data->prepareHandler(data->glyphMissCtx)) return false;
+    }
+#else
+    (void)fontId;
+#endif
+    return true;
+  }
   void registerSdCardFont(int fontId, SdCardFont* font) {
     ruledFontCached_ = false;
     sdCardFonts_[fontId] = font;

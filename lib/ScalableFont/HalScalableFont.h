@@ -76,6 +76,23 @@ class HalScalableFont {
   // Call after opening a bold or italic face, before using it. Its glyphs then
   // give way to regular text when the shared glyph caches fill up.
   void setEmphasized();
+  // Retained-memory slots for the bold, italic and bold-italic reader faces.
+  static constexpr unsigned RememberedFaces = 3;
+  // Opens a face whose file still matches the one remembered in `slot`, leaving
+  // its outlines on the card until the first glyph request. Metrics, identity
+  // and memory are final now. False means nothing was opened: use openFile().
+  bool openRemembered(unsigned slot, const char* path, size_t remainingBytes,
+                      const freeink::font::FtFont::RenderOptions& options, size_t pendingFaces);
+  // Call once every size is registered. Keeps nothing for a face that cannot be
+  // checked cheaply later: streamed, no file date, or a wrong font checksum.
+  void remember(unsigned slot) const;
+  // The font files may have changed. Safe from any task.
+  static void forgetRemembered();
+  // Reads postponed outlines now. True when the face can supply glyphs.
+  bool loadOutlines();
+  // Postponed outlines were unreadable or belong to a different file, so this
+  // face must be opened again before its identity is trusted.
+  bool needsReopen() const { return outlinesFailed_; }
   static bool fileSize(const char* path, size_t& size, size_t limit = MaxFileBytes, FontLoadError* error = nullptr);
   static bool prepareFamily(size_t bytes, size_t faces);
   size_t fileBytes() const { return fileBytes_; }
@@ -120,6 +137,13 @@ class HalScalableFont {
   static constexpr size_t StreamBufferBytes = StreamWindowBytes * StreamWindowCount;
   bool openSource(const uint8_t* bytes, size_t size, bool streamed, const freeink::font::FtFont::RenderOptions& options,
                   uint32_t contentHash, bool temporary = false);
+  bool startOutlines(const uint8_t* bytes, size_t size, bool streamed,
+                     const freeink::font::FtFont::RenderOptions& options);
+  bool allocateSizes();
+  void assignIdentity(uint32_t contentHash, bool temporary);
+  void describeSize(Size& size, uint8_t points, int ascender, int descender, uint8_t advanceY);
+  static bool prepare(void* ctx);
+  static size_t faceReserve(size_t pendingFaces);
   static constexpr uint8_t MinPointSize = ScalableContentMinPointSize;
   static constexpr uint8_t MaxPointSize = ScalableContentMaxPointSize;
   static constexpr size_t SizeCount = MaxPointSize - MinPointSize + 1;
@@ -129,6 +153,11 @@ class HalScalableFont {
   bool streamFailureLogged_ = false;
   bool integrityMismatch_ = false;
   bool fontDataFailure_ = false;
+  bool outlinesPending_ = false;
+  bool outlinesFailed_ = false;
+  // FAT date of the resident file; zero when unknown.
+  uint32_t modified_ = 0;
+  uint32_t rememberGeneration_ = 0;
   FontLoadError lastLoadError_ = FontLoadError::None;
   uint32_t integrityChecksum_ = 0;
   uint32_t ligatureGlyphs_[5] = {};

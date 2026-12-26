@@ -7,10 +7,13 @@
 #include <freertos/task.h>
 #ifndef SIMULATOR
 #include <Arduino.h>
+#include <esp_app_desc.h>
+#include <esp_attr.h>
 #include <esp_task_wdt.h>
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <new>
 
@@ -411,6 +414,79 @@ FontByteSummary summarizeFontBytes(const uint8_t* bytes, const size_t size) {
   digest.add(bytes, size);
   return {digest.hash(), digest.checksum(), digest.integrityMismatch()};
 }
+
+// What a wake needs to register a bold or italic reader face without reading
+// its file. RTC memory survives deep sleep and restarts but not power loss, so
+// there is nothing on the card to go stale or be half written.
+struct RememberedFace {
+  uint32_t build;        // Metrics can change with the firmware.
+  uint32_t contentHash;  // Identity from the last complete read.
+  uint32_t fingerprint;  // contentHash plus the render options measured below.
+  uint32_t fileSize;
+  uint32_t modified;
+  uint32_t pathHash;
+  uint32_t stamp;
+  // Line metrics per point size; a descender is stored as its depth.
+  uint8_t ascender[ScalableContentMaxPointSize - ScalableContentMinPointSize + 1];
+  uint8_t descent[ScalableContentMaxPointSize - ScalableContentMinPointSize + 1];
+  uint8_t advanceY[ScalableContentMaxPointSize - ScalableContentMinPointSize + 1];
+  uint8_t reserved;
+  uint32_t checksum;  // Last, so a record cut short by a reset never matches.
+};
+#ifndef SIMULATOR
+RTC_NOINIT_ATTR
+#endif
+RememberedFace rememberedFaces[HalScalableFont::RememberedFaces];
+static_assert(sizeof(rememberedFaces) <= 480, "RTC slow memory is nearly full");
+std::atomic<uint32_t> forgetGeneration{0};
+
+uint32_t fnv(uint32_t hash, const void* bytes, size_t size) {
+  const auto* p = static_cast<const uint8_t*>(bytes);
+  while (size--) hash = (hash ^ *p++) * 16777619u;
+  return hash;
+}
+uint32_t rememberedChecksum(const RememberedFace& face) {
+  return fnv(2166136261u, &face, offsetof(RememberedFace, checksum));
+}
+uint32_t buildIdentity() {
+#ifdef SIMULATOR
+  return AdapterRevision;
+#else
+  return fnv(AdapterRevision, esp_app_get_description()->app_elf_sha256, 32);
+#endif
+}
+// Hashes the table directory, which holds a checksum of every table, and the
+// head table, which holds the whole file's. Any font tool that changes a glyph
+// or a width changes these, even if the file keeps its size and date.
+template <typename Read>
+bool fontStamp(size_t size, Read read, uint32_t& stamp) {
+  uint8_t record[54];
+  if (size < 12 || !read(0, record, 12)) return false;
+  stamp = fnv(2166136261u, record, 12);
+  const unsigned tables = (unsigned(record[4]) << 8) | record[5];
+  if (truetype::u32(record) == 0x74746366u || tables > (size - 12) / 16) return false;
+  size_t head = 0;
+  for (unsigned i = 0; i < tables; ++i) {
+    if (!read(12 + size_t(i) * 16, record, 16)) return false;
+    stamp = fnv(stamp, record, 16);
+    if (truetype::u32(record) == 0x68656164u) head = truetype::u32(record + 8);
+  }
+  if (!head || head > size || size - head < sizeof(record) || !read(head, record, sizeof(record))) return false;
+  stamp = fnv(stamp, record, sizeof(record));
+  return true;
+}
+uint32_t optionsFingerprint(uint32_t hash, const freeink::font::FtFont::RenderOptions& options, const bool streamed) {
+  const auto hashOption = [&hash](const uint32_t value) { hash = (hash ^ value) * 16777619u; };
+  hashOption(static_cast<uint8_t>(options.hinting));
+  hashOption(options.monochrome ? 1u : 0u);
+  hashOption(options.interpreterVersion);
+  hashOption(static_cast<uint32_t>(options.embolden26_6));
+  hashOption(static_cast<uint32_t>(options.slant16_16));
+  hashOption(options.stemDarkening ? 1u : 0u);
+  // Streamed faces skip GPOS: their layout identity must reflect that.
+  hashOption(streamed ? 1u : 0u);
+  return hash;
+}
 }  // namespace
 void ScalableFontAccess::configure(SemaphoreHandle_t mutex) { renderMutex = mutex; }
 ScalableFontAccess::ScalableFontAccess() {
@@ -478,6 +554,16 @@ bool HalScalableFont::openSource(const uint8_t* bytes, size_t size, const bool s
     lastLoadError_ = runtime().beginError;
     return false;
   }
+  if (!allocateSizes()) return false;
+  if (!startOutlines(bytes, size, streamed, options)) {
+    sizesStorage_.reset();
+    sizes_ = nullptr;
+    return false;
+  }
+  assignIdentity(contentHash, temporary);
+  return true;
+}
+bool HalScalableFont::allocateSizes() {
   // One bounded PSRAM allocation per face; descriptors stay stable while registered.
   // Glyph pixels and FreeType scratch still share the existing fixed pools.
   sizesStorage_ = makeAlignedByteBufferNoThrow(sizeof(Size) * SizeCount, Pool);
@@ -489,6 +575,10 @@ bool HalScalableFont::openSource(const uint8_t* bytes, size_t size, const bool s
     LOG_ERR("TTF", "Cannot allocate size descriptors");
     return false;
   }
+  return true;
+}
+bool HalScalableFont::startOutlines(const uint8_t* bytes, size_t size, const bool streamed,
+                                    const freeink::font::FtFont::RenderOptions& options) {
   runtime().allocator.clearFailure();
   const bool opened =
       streamed ? font_.initStream(streamRead, this, size, 1) : font_.init(bytes, static_cast<uint32_t>(size), 1);
@@ -509,8 +599,6 @@ bool HalScalableFont::openSource(const uint8_t* bytes, size_t size, const bool s
             unsigned(runtime().allocator.lastFailedRequest()), unsigned(runtime().allocator.freeBytes()),
             unsigned(runtime().allocator.largestFreeBlock()));
     font_.deinit();
-    sizesStorage_.reset();
-    sizes_ = nullptr;
     return false;
   }
   renderOptions_ = options;
@@ -532,28 +620,21 @@ bool HalScalableFont::openSource(const uint8_t* bytes, size_t size, const bool s
     ligatureGlyphs_[i] = font_.ligatureGlyphId(sequences[i], length);
   }
   font_.releaseLigatureTable();
+  return true;
+}
+void HalScalableFont::assignIdentity(const uint32_t contentHash, const bool temporary) {
   cacheId_ = runtime().nextCacheId++;
   if (!cacheId_) cacheId_ = runtime().nextCacheId++;
   // Temporary dictionary layouts never enter the EPUB cache. A fresh identity
   // per open prevents stale metrics without scanning every byte of the file.
   contentHash_ = temporary ? (cacheId_ ^ 0xD1C710A5u) : contentHash;
-  hash_ = contentHash_;
-  const auto hashOption = [this](const uint32_t value) { hash_ = (hash_ ^ value) * 16777619u; };
-  hashOption(static_cast<uint8_t>(options.hinting));
-  hashOption(options.monochrome ? 1u : 0u);
-  hashOption(options.interpreterVersion);
-  hashOption(static_cast<uint32_t>(options.embolden26_6));
-  hashOption(static_cast<uint32_t>(options.slant16_16));
-  hashOption(options.stemDarkening ? 1u : 0u);
-  // Streamed faces skip GPOS: their layout identity must reflect that.
-  hashOption(streamed_ ? 1u : 0u);
+  hash_ = optionsFingerprint(contentHash_, renderOptions_, streamed_);
   lastLoadError_ = FontLoadError::None;
-  return true;
 }
 void HalScalableFont::setEmphasized() { cacheId_ |= EmphasisCacheId; }
 bool HalScalableFont::setRenderOptions(const freeink::font::FtFont::RenderOptions& options) {
   ScalableFontAccess access;
-  if (!font_.ready() || !font_.setRenderOptions(options)) return false;
+  if (!loadOutlines() || !font_.setRenderOptions(options)) return false;
   renderOptions_ = options;
   runtime().clearCaches();
   for (size_t i = 0; i < SizeCount; ++i) {
@@ -564,16 +645,7 @@ bool HalScalableFont::setRenderOptions(const freeink::font::FtFont::RenderOption
   metricFailureLogged_ = false;
   streamFailureLogged_ = false;
   fontDataFailure_ = false;
-  hash_ = contentHash_;
-  const auto hashOption = [this](const uint32_t value) { hash_ = (hash_ ^ value) * 16777619u; };
-  hashOption(static_cast<uint8_t>(options.hinting));
-  hashOption(options.monochrome ? 1u : 0u);
-  hashOption(options.interpreterVersion);
-  hashOption(static_cast<uint32_t>(options.embolden26_6));
-  hashOption(static_cast<uint32_t>(options.slant16_16));
-  hashOption(options.stemDarkening ? 1u : 0u);
-  // Streamed faces skip GPOS: their layout identity must reflect that.
-  hashOption(streamed_ ? 1u : 0u);
+  hash_ = optionsFingerprint(contentHash_, options, streamed_);
   return true;
 }
 bool HalScalableFont::fileSize(const char* path, size_t& size, size_t limit, FontLoadError* error) {
@@ -609,6 +681,9 @@ bool HalScalableFont::prepareFamily(size_t bytes, size_t faces) {
   }
   return true;
 }
+size_t HalScalableFont::faceReserve(const size_t pendingFaces) {
+  return ReaderReserveBytes + (pendingFaces + 1) * (sizeof(Size) * SizeCount + StreamBufferBytes);
+}
 bool HalScalableFont::openFile(const char* path, size_t remainingBytes) {
   freeink::font::FtFont::RenderOptions options;
   options.hinting = freeink::font::FtFont::HintingMode::Auto;
@@ -623,6 +698,8 @@ bool HalScalableFont::openFile(const char* path, size_t remainingBytes,
   fontDataFailure_ = false;
   integrityMismatch_ = false;
   integrityChecksum_ = 0;
+  modified_ = 0;
+  rememberGeneration_ = forgetGeneration.load(std::memory_order_acquire);
   lastLoadError_ = FontLoadError::Read;
   if (!runtime().begin()) {
     lastLoadError_ = runtime().beginError;
@@ -669,7 +746,7 @@ bool HalScalableFont::openFile(const char* path, size_t remainingBytes,
     file.close();
     return false;
   }
-  const size_t reserve = ReaderReserveBytes + (pendingFaces + 1) * (sizeof(Size) * SizeCount + StreamBufferBytes);
+  const size_t reserve = faceReserve(pendingFaces);
   if (heap.free < reserve) {
     lastLoadError_ = FontLoadError::Memory;
     LOG_ERR("TTF", "Insufficient memory for TTF face: %s (free=%u required=%u)", path, unsigned(heap.free),
@@ -693,6 +770,7 @@ bool HalScalableFont::openFile(const char* path, size_t remainingBytes,
         file.close();
         return false;
       }
+      if (mode == FileMode::Auto && std::strlen(path) < sizeof(streamPath_)) modified_ = file.modificationTime();
       file.close();
       const bool opened = mode == FileMode::Temporary ? openSource(bytes.get(), size, false, options, 0, true)
                                                       : openMemory(bytes.get(), size, options);
@@ -815,6 +893,125 @@ bool HalScalableFont::openFile(const char* path, size_t remainingBytes,
   return true;
 }
 
+bool HalScalableFont::openRemembered(const unsigned slot, const char* path, const size_t remainingBytes,
+                                     const freeink::font::FtFont::RenderOptions& options, const size_t pendingFaces) {
+  ScalableFontAccess access;
+  if (slot >= RememberedFaces || font_.ready() || sizes_) return false;
+  rememberGeneration_ = forgetGeneration.load(std::memory_order_acquire);
+  // A copy, because another task may forget the slot at any point.
+  const RememberedFace face = rememberedFaces[slot];
+  if (face.checksum != rememberedChecksum(face) || face.build != buildIdentity() ||
+      face.pathHash != fnv(2166136261u, path, std::strlen(path)) ||
+      face.fingerprint != optionsFingerprint(face.contentHash, options, false) || face.fileSize > remainingBytes ||
+      !runtime().begin()) {
+    return false;
+  }
+  // The same test openFile() uses to keep a face resident. A streamed face has
+  // another identity, so the choice must not depend on being remembered.
+  const auto heap = byteHeapSnapshot(Pool);
+  const size_t reserve = faceReserve(pendingFaces);
+  if (heap.free < reserve || face.fileSize > heap.free - reserve || heap.largest < face.fileSize) return false;
+
+  HalFile file = Storage.open(path);
+  uint32_t stamp = 0;
+  const bool unchanged = file && file.size() == face.fileSize && file.modificationTime() == face.modified &&
+                         fontStamp(
+                             face.fileSize,
+                             [&](size_t offset, uint8_t* bytes, size_t count) {
+                               return file.seekSet(offset) && file.read(bytes, count) == static_cast<int>(count);
+                             },
+                             stamp) &&
+                         stamp == face.stamp;
+  file.close();
+  if (!unchanged) {
+    LOG_DBG("TTF", "Font changed since it was remembered: %s", path);
+    return false;
+  }
+  // Take the memory now, so the first bold or italic word cannot run out of it.
+  auto bytes = makeAlignedByteBufferNoThrow(face.fileSize, Pool);
+  if (!bytes || !allocateSizes()) return false;
+  bytes_ = std::move(bytes);
+  fileBytes_ = face.fileSize;
+  modified_ = face.modified;
+  std::strncpy(streamPath_, path, sizeof(streamPath_) - 1);
+  streamPath_[sizeof(streamPath_) - 1] = '\0';
+  renderOptions_ = options;
+  streamed_ = false;
+  integrityMismatch_ = false;
+  outlinesPending_ = true;
+  assignIdentity(face.contentHash, false);
+  for (size_t i = 0; i < SizeCount; ++i)
+    describeSize(sizes_[i], MinPointSize + i, face.ascender[i], -int(face.descent[i]), face.advanceY[i]);
+  LOG_DBG("TTF", "Postponed font: %s (%u bytes; identityHash=%08X)", path, unsigned(fileBytes_),
+          unsigned(contentHash_));
+  return true;
+}
+bool HalScalableFont::loadOutlines() {
+  ScalableFontAccess access;
+  if (!outlinesPending_) return font_.ready();
+  if (outlinesFailed_) return false;
+  bool read = false;
+  for (int attempt = 0; attempt < 2 && !read; ++attempt) {  // One retry for a passing SD error.
+    HalFile file = Storage.open(streamPath_);
+    read = file && file.size() == fileBytes_ && file.read(bytes_.get(), fileBytes_) == int(fileBytes_);
+    file.close();
+  }
+  // The complete read still proves the identity these layouts were built with.
+  const bool same = read && summarizeFontBytes(bytes_.get(), fileBytes_).contentHash == contentHash_;
+  if (!same || !startOutlines(bytes_.get(), fileBytes_, false, renderOptions_)) {
+    LOG_ERR("TTF", "Cannot load postponed font: %s (read=%u unchanged=%u)", streamPath_, unsigned(read),
+            unsigned(same));
+    // Do not reread the file for every letter. The next family load retries.
+    outlinesFailed_ = true;
+    forgetRemembered();
+    return false;
+  }
+  outlinesPending_ = false;
+  LOG_DBG("TTF", "Loaded postponed font: %s (%u bytes)", streamPath_, unsigned(fileBytes_));
+  return true;
+}
+bool HalScalableFont::prepare(void* ctx) { return static_cast<Size*>(ctx)->owner->loadOutlines(); }
+void HalScalableFont::remember(const unsigned slot) const {
+  ScalableFontAccess access;
+  // A postponed or since-loaded face still has the record it came from.
+  if (slot >= RememberedFaces || outlinesPending_ || !font_.ready() || streamed_ || !bytes_ || !modified_ ||
+      drawsIndic_ || integrityChecksum_ != SfntChecksumMagic) {
+    return;
+  }
+  RememberedFace face{};
+  if (!fontStamp(
+          fileBytes_,
+          [this](size_t offset, uint8_t* dest, size_t count) {
+            std::memcpy(dest, bytes_.get() + offset, count);
+            return true;
+          },
+          face.stamp))
+    return;
+  for (size_t i = 0; i < SizeCount; ++i) {
+    const auto& size = sizes_[i];
+    if (!size.owner || size.data.ascender < 0 || size.data.ascender > UINT8_MAX || size.data.descender > 0 ||
+        size.data.descender < -UINT8_MAX)
+      return;
+    face.ascender[i] = uint8_t(size.data.ascender);
+    face.descent[i] = uint8_t(-size.data.descender);
+    face.advanceY[i] = size.data.advanceY;
+  }
+  face.build = buildIdentity();
+  face.contentHash = contentHash_;
+  face.fingerprint = hash_;
+  face.fileSize = fileBytes_;
+  face.modified = modified_;
+  face.pathHash = fnv(2166136261u, streamPath_, std::strlen(streamPath_));
+  face.checksum = rememberedChecksum(face);
+  rememberedFaces[slot] = face;
+  // The file may have been replaced after these bytes were read.
+  if (rememberGeneration_ != forgetGeneration.load(std::memory_order_acquire)) rememberedFaces[slot].checksum ^= 1;
+}
+void HalScalableFont::forgetRemembered() {
+  forgetGeneration.fetch_add(1, std::memory_order_acq_rel);
+  for (auto& face : rememberedFaces) face.checksum = ~rememberedChecksum(face);
+}
+
 unsigned long HalScalableFont::streamRead(void* ctx, unsigned long offset, unsigned char* buffer, unsigned long count) {
   auto& self = *static_cast<HalScalableFont*>(ctx);
   if (!count) return 0;
@@ -871,7 +1068,7 @@ bool HalScalableFont::copyFamilyName(char* name, const size_t capacity) {
   ScalableFontAccess access;
   if (!name || capacity == 0) return false;
   name[0] = '\0';
-  if (!font_.ready() || (!streamed_ && !bytes_)) return false;
+  if (!loadOutlines() || (!streamed_ && !bytes_)) return false;
   freeink::font::FtFont::FaceInfo info;
   const auto result = streamed_
                           ? freeink::font::FtFont::inspectStream(streamRead, this, fileBytes_, info, name, capacity)
@@ -951,51 +1148,57 @@ bool HalScalableFont::inspectFile(const char* path, Info& info, bool* unavailabl
   info.style = (details.weight >= 600 ? 1 : 0) | (details.italic ? 2 : 0);
   return info.family[0] != '\0';
 }
+void HalScalableFont::describeSize(Size& size, const uint8_t points, const int ascender, const int descender,
+                                   const uint8_t advanceY) {
+  size.points = points;
+  auto& d = size.data;
+  d.is2Bit = true;
+  d.sizeFamily = this;
+  d.pointSize = points;
+  d.glyphMissCtx = &size;
+  d.dynamicGlyphHandler = glyph;
+  d.bitmapHandler = bitmap;
+  d.coverageHandler = covers;
+  d.kerningHandler = kerning;
+  d.ligatureHandler = ligature;
+  d.prepareHandler = prepare;
+  if (drawsIndic_ && !size.shaper) {
+    // Only sizes actually used for Indic text own a shaper. The face tables
+    // are shared by ComplexShaper across these small, stable descriptors.
+    size.shaper = makeUniqueNoThrow<ComplexShaper>();
+    if (size.shaper) {
+      size.shaper->setTableSource(loadShapingTable, this);
+      size.shaper->setScale(scalableFontPixelSize26_6(points));
+      if (renderOptions_.embolden26_6) size.shaper->setAdvanceSource(shapingAdvance, &size);
+      d.shapeHandler = shape;
+    } else {
+      LOG_ERR("TTF", "Cannot allocate Indic shaper at %u pt", unsigned(points));
+    }
+  }
+  d.ascender = ascender;
+  d.descender = descender;
+  d.advanceY = advanceY;
+  size.owner = this;
+}
 const EpdFont* HalScalableFont::atSize(uint8_t points) {
   ScalableFontAccess access;
-  if (!font_.ready() || points < MinPointSize || points > MaxPointSize) return nullptr;
+  if ((!font_.ready() && !outlinesPending_) || points < MinPointSize || points > MaxPointSize) return nullptr;
   auto& size = sizes_[points - MinPointSize];
   if (!size.owner) {
-    size.points = points;
-    auto& d = size.data;
-    d.is2Bit = true;
-    d.sizeFamily = this;
-    d.pointSize = points;
-    d.glyphMissCtx = &size;
-    d.dynamicGlyphHandler = glyph;
-    d.bitmapHandler = bitmap;
-    d.coverageHandler = covers;
-    d.kerningHandler = kerning;
-    d.ligatureHandler = ligature;
-    if (drawsIndic_ && !size.shaper) {
-      // Only sizes actually used for Indic text own a shaper. The face tables
-      // are shared by ComplexShaper across these small, stable descriptors.
-      size.shaper = makeUniqueNoThrow<ComplexShaper>();
-      if (size.shaper) {
-        size.shaper->setTableSource(loadShapingTable, this);
-        size.shaper->setScale(scalableFontPixelSize26_6(points));
-        if (renderOptions_.embolden26_6) size.shaper->setAdvanceSource(shapingAdvance, &size);
-        d.shapeHandler = shape;
-      } else {
-        LOG_ERR("TTF", "Cannot allocate Indic shaper at %u pt", unsigned(points));
-      }
-    }
     freeink::font::FtFont::LineMetrics metrics;
     if (!font_.lineMetrics26_6(scalableFontPixelSize26_6(points), metrics)) {
       LOG_ERR("TTF", "Line metrics failed at %u pt: %s (size=%u)", unsigned(points), streamPath_,
               unsigned(scalableFontPixelSize26_6(points)));
       return nullptr;
     }
-    d.ascender = ceil26_6(metrics.ascender26_6);
-    d.descender = floor26_6(metrics.descender26_6);
-    d.advanceY = uint8_t(std::clamp(ceil26_6(metrics.height26_6), 1, 255));
-    size.owner = this;
+    describeSize(size, points, ceil26_6(metrics.ascender26_6), floor26_6(metrics.descender26_6),
+                 uint8_t(std::clamp(ceil26_6(metrics.height26_6), 1, 255)));
   }
   return &size.font;
 }
 bool HalScalableFont::hasCodepoint(const uint32_t cp) {
   ScalableFontAccess access;
-  return font_.ready() && font_.hasGlyph(cp);
+  return loadOutlines() && font_.hasGlyph(cp);
 }
 bool HalScalableFont::probeGlyph(const uint32_t cp, const uint8_t points) {
   if (!atSize(points)) return false;
@@ -1009,6 +1212,7 @@ const EpdGlyph* HalScalableFont::glyph(void* ctx, uint32_t cp) {
   auto& s = *static_cast<Size*>(ctx);
   s.owner->fontDataFailure_ = false;
   if (shaping::isGlyphToken(cp) && !s.shaper) return nullptr;
+  if (s.owner->outlinesPending_ && !s.owner->loadOutlines()) return nullptr;
   const auto ligatureGlyph = shaping::isGlyphToken(cp)      ? shaping::glyphTokenId(cp)
                              : cp >= 0xfb00 && cp <= 0xfb04 ? s.owner->ligatureGlyphs_[cp - 0xfb00]
                                                             : 0;
@@ -1132,12 +1336,14 @@ bool HalScalableFont::covers(void* ctx, uint32_t cp) {
   ScalableFontAccess access;
   auto& s = *static_cast<Size*>(ctx);
   if (shaping::isGlyphToken(cp)) return bool(s.shaper);
+  if (s.owner->outlinesPending_ && !s.owner->loadOutlines()) return false;
   if (cp >= 0xfb00 && cp <= 0xfb04 && s.owner->ligatureGlyphs_[cp - 0xfb00]) return true;
   return s.owner->font_.hasGlyph(cp);
 }
 int8_t HalScalableFont::kerning(void* ctx, uint32_t a, uint32_t b) {
   ScalableFontAccess access;
   auto& s = *static_cast<Size*>(ctx);
+  if (s.owner->outlinesPending_ && !s.owner->loadOutlines()) return 0;
   const auto glyph = [&](uint32_t cp) {
     const auto ligature = cp >= 0xfb00 && cp <= 0xfb04 ? s.owner->ligatureGlyphs_[cp - 0xfb00] : 0;
     return ligature ? ligature : s.owner->font_.glyphId(cp);
@@ -1161,6 +1367,7 @@ uint32_t HalScalableFont::ligature(void* ctx, uint32_t a, uint32_t b) {
     else if (b == 'l')
       codepoint = 0xfb04;
   }
-  return codepoint && s.owner->ligatureGlyphs_[codepoint - 0xfb00] ? codepoint : 0;
+  if (!codepoint || (s.owner->outlinesPending_ && !s.owner->loadOutlines())) return 0;
+  return s.owner->ligatureGlyphs_[codepoint - 0xfb00] ? codepoint : 0;
 }
 #endif

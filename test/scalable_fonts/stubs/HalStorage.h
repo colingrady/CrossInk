@@ -38,6 +38,7 @@ class HalFile {
     std::fseek(file, pos, SEEK_SET);
     return len;
   }
+  uint32_t modificationTime() { return 1; }
   bool seekSet(size_t offset) { return file && std::fseek(file, offset, SEEK_SET) == 0; }
   int read(void* bytes, size_t count) {
     ++storageReadCalls;
