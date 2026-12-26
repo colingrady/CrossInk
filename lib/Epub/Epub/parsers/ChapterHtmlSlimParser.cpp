@@ -920,18 +920,30 @@ void ChapterHtmlSlimParser::emitBoxSegment(const BoxScope& box, const bool closi
   currentPage->elements.push_back(std::move(element));
 }
 
-uint8_t ChapterHtmlSlimParser::dropCapLines(const CssStyle& style) {
+uint8_t ChapterHtmlSlimParser::dropCapLines(const CssStyle& style) const {
   static_assert(MAX_DROP_CAP_BYTES == PageDropCap::MAX_TEXT_BYTES, "captured drop-cap text must fit a PageDropCap");
   if (style.defined.initialLetter && style.initialLetter > 0) {
     return style.initialLetter >= 2 ? style.initialLetter : 0;
   }
+  // Fixed and rem sizes ignore the surrounding text, so compare them with it.
+  const float text = currentTextBlock ? currentTextBlock->getBlockStyle().fontScale / 256.0f : 1.0f;
   float em = style.fontSize.value();
-  if (style.fontSize.unit == CssUnit::Pixels)
-    em /= 16;
-  else if (style.fontSize.unit == CssUnit::Points)
-    em /= 12;
-  else if (style.fontSize.unit == CssUnit::Percent)
-    em /= 100;
+  switch (style.fontSize.unit) {
+    case CssUnit::Pixels:
+      em /= 16 * text;
+      break;
+    case CssUnit::Points:
+      em /= 12 * text;
+      break;
+    case CssUnit::Rem:
+      em *= rootFontScale / 256.0f / text;
+      break;
+    case CssUnit::Percent:
+      em /= 100;
+      break;
+    default:
+      break;
+  }
   const bool large = style.hasFontSize() && em >= 1.5f;
   if (!large && !(style.defined.floatLeft && style.floatLeft)) return 0;
   // A floated letter without a size spans three lines; a sized one about its size in ems.
@@ -4463,7 +4475,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->dropCap.length == 0) {
     if (blockElement && strcmp(name, "br") != 0 && self->cssParser) {
       const auto first = self->cssParser->resolveStyle(name, classAttr, self->ancestorStack_, idAttr, true);
-      const auto lines = dropCapLines(first);
+      const auto lines = self->dropCapLines(first);
       if (lines) {
         self->dropCap.lines = lines;
         self->dropCap.firstLetterPending = true;
@@ -4478,7 +4490,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     } else if (strcmp(name, "span") == 0 && self->dropCap.spanDepth < 0 && !self->dropCap.firstLetterPending) {
       // Publishers also mark opening initials with font-size alone. Keep the
       // outer capture scope when the letter is wrapped in nested styled spans.
-      const auto lines = dropCapLines(cssStyle);
+      const auto lines = self->dropCapLines(cssStyle);
       if (lines && (self->headingDepth < 0 || cssStyle.floatLeft || cssStyle.initialLetter >= 2)) {
         self->dropCap.lines = lines;
         self->dropCap.spanDepth = self->depth;

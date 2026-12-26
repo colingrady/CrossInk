@@ -2324,6 +2324,41 @@ TEST_F(BodyTextSizeTest, LargerMainTextUsesReaderSizeToo) {
   EXPECT_EQ(measure("<p>" + longText + "</p>" + passage).scales[0], 256);
 }
 
+TEST_F(BodyTextSizeTest, DropCapsSpanTheSameLinesInEveryUnit) {
+  const auto lines = [this](const char* rootStyle, const char* style, const char* capStyle) {
+    const auto scale = measure("<p style='" + std::string(style) + "'>" + longText + "</p>", rootStyle).scales[0];
+    restart(10, scale);
+    parser.dropCap = {};
+    EXPECT_EQ(drawn({{"html", rootStyle}, {"body", ""}, {"p", style}}), 10) << style;
+    const XML_Char* cap[] = {"style", capStyle, nullptr};
+    ChapterHtmlSlimParser::startElement(&parser, "span", cap);
+    return static_cast<int>(parser.dropCap.lines);
+  };
+  EXPECT_EQ(lines("", "", "font-size: 3em"), 3);
+  EXPECT_EQ(lines("", "", "font-size: 48px"), 3);
+  EXPECT_EQ(lines("", "font-size: small", "font-size: 3em"), 3);
+  EXPECT_EQ(lines("", "font-size: 1.4em", "font-size: 300%"), 3);
+  EXPECT_EQ(lines("", "font-size: 13px", "font-size: 39px"), 3);
+  EXPECT_EQ(lines("", "font-size: 20px", "font-size: 60px"), 3);
+  EXPECT_EQ(lines("", "font-size: 9pt", "font-size: 27pt"), 3);
+  EXPECT_EQ(lines("font-size: 62.5%", "font-size: 1.6rem", "font-size: 4.8rem"), 3);
+  // Opening words that are the same size or a little larger are not drop caps.
+  EXPECT_EQ(lines("font-size: 62.5%", "font-size: 1.6rem", "font-size: 1.6rem"), 0);
+  EXPECT_EQ(lines("", "font-size: 20px", "font-size: 24px"), 0);
+}
+
+TEST_F(BodyTextSizeTest, SingleLettersAndWordsKeepTheirProportions) {
+  // The main text is drawn at 20, whatever size the book gives it.
+  for (const char* style : {"font-size: small", "font-size: 1.4em", "font-size: 13px"}) {
+    const auto scale = measure("<p style='" + std::string(style) + "'>" + longText + "</p>").scales[0];
+    for (const auto& [word, points] :
+         {std::pair{"font-size: 75%", 15}, {"font-size: 1.25em", 25}, {"font-size: 2em", 40}}) {
+      restart(20, scale);
+      EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"p", style}, {"b", word}}), points) << style << word;
+    }
+  }
+}
+
 TEST_F(BodyTextSizeTest, BuiltInFontSizesDoNotRoundSpanTextUp) {
   renderer.builtinSizesOnly = true;
   for (const char* style : {"font-size: 0.889em", "font-size: 0.9em", "font-size: 0.8em", "font-size: 75%"}) {

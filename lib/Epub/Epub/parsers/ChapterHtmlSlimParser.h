@@ -263,7 +263,7 @@ class ChapterHtmlSlimParser {
     uint32_t visibleOffset = 0, referenceOffset = 0, sourceOffset = 0;
     uint32_t fontFamily = 0;
   } dropCap;
-  static uint8_t dropCapLines(const CssStyle& style);
+  uint8_t dropCapLines(const CssStyle& style) const;
   bool captureDropCapCodepoint(const char* bytes, int length);
   void cancelDropCapToWord();
   bool layoutText(bool includeLastLine);
