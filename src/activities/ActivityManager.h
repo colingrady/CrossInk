@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "AppCapabilities.h"
 #include "CrossPointSettings.h"
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
@@ -144,6 +145,8 @@ class ActivityManager {
   bool hasReaderRenderStack = false;
   enum RenderWork : uint8_t { FullRender = 1, IdleRender = 2, IdleChapter = 4 };
   std::atomic<uint8_t> queuedRenderWork{0};
+  // Armed on push. The input loop can cancel without waiting for RenderLock.
+  std::atomic<bool> overlayPreparationPending{false};
   void notifyRenderTask(RenderWork work);
   // Guarded by RenderLock. Entry may explicitly render a ready loading screen
   // with requestUpdateAndWait(), but stale/asynchronous notifications must wait.
@@ -264,6 +267,7 @@ class ActivityManager {
 #endif
   bool isCurrentActivity(const Activity* activity) const { return currentActivity.get() == activity; }
   bool canSnapshotForSleepOverlay() const;
+  bool canPrepareOverlayClose() const { return overlayPreparationPending && canUpdateBackdropInPlace(); }
   bool canUpdateBackdropInPlace() const {
     return !restoredActivityNeedsRender && !requestedUpdate && !(queuedRenderWork.load() & FullRender);
   }

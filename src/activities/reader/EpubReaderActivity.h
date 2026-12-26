@@ -68,10 +68,9 @@ struct SleepSyncBook;
 
 struct EpubReflowCheckpoint;
 
-#if (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_EEGO_A4 || \
-     FREEINK_DEVICE_METALIO_EINK4_PLUS) &&                                         \
-    !defined(SIMULATOR)
+#if CROSSINK_APP_OVERLAY_PRERENDER || (FREEINK_DEVICE_METALIO_EINK4_PLUS && !defined(SIMULATOR))
 #define CROSSINK_EPUB_PRERENDER 1
+#include "TextPagePrerender.h"
 #else
 #define CROSSINK_EPUB_PRERENDER 0
 #endif
@@ -147,14 +146,12 @@ class EpubReaderActivity final : public Activity {
  private:
   ReaderUtils::DeferredGrayscalePlanes deferredGrayscalePlanes;
 #if CROSSINK_EPUB_PRERENDER
-  struct PrerenderKey {
-    int spine, page, pageCount, fontId, top, left;
-    uint32_t layout;
-    uint8_t orientation, darkness;
-    bool operator==(const PrerenderKey&) const = default;
-  };
+  using PrerenderKey = ReaderUtils::PrerenderKey;
   PrerenderKey prerenderKey(int page, int fontId, int top, int left) const;
-  void prerenderAdjacentPage(int target, int fontId, int top, int left);
+  void prerenderTextPage(int target, int fontId, int top, int left);
+#if CROSSINK_APP_OVERLAY_PRERENDER
+  void prepareForOverlayClose() override;
+#endif
   HeapByteBuffer prerenderBw;
   size_t prerenderBwBytes = 0;
   std::optional<PrerenderKey> preparedTextPage;
@@ -165,6 +162,8 @@ class EpubReaderActivity final : public Activity {
   bool idlePrerenderFontsReady = false;
   ReaderUtils::TextPageHistory<PrerenderKey> textHistory;
 #endif
+  // The prepared page is the one an open menu covers, not the next one.
+  bool preparedCoveredPage = false;
 #endif
   // The on-disk settings record also carries the dictionary family. Keeping it
   // out of the long-lived reader object matters on the C3: this activity is

@@ -571,13 +571,22 @@ void ActivityManager::chapterTaskLoop() {
 #endif
 
 void ActivityManager::renderTaskLoop() {
+  auto waitTicks = portMAX_DELAY;
   while (true) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    // Give a quick dismissal or first adjustment priority. Wait without
+    // RenderLock so any new render can wake this task immediately.
+    const bool idleTimeout = ulTaskNotifyTake(pdTRUE, waitTicks) == 0;
+    waitTicks = portMAX_DELAY;
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
     RenderLock lock;
     const uint8_t work = queuedRenderWork.exchange(0);
     if (!(work & FullRender)) {
+      if (idleTimeout && !work && canPrepareOverlayClose() && !enteringActivity && !stackActivities.empty()) {
+        HalPowerManager::Lock powerLock;
+        stackActivities.back()->prepareForOverlayClose();
+        overlayPreparationPending = false;
+      }
       if (work & IdleRender) runIdleRender();
       continue;
     }
@@ -616,6 +625,9 @@ void ActivityManager::renderTaskLoop() {
       restoredActivityNeedsRender = false;
     }
     TouchRegistry::getInstance().publish();
+#if CROSSINK_APP_OVERLAY_PRERENDER
+    if (lock.ownsLock() && overlayPreparationPending) waitTicks = pdMS_TO_TICKS(120);
+#endif
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
     TaskHandle_t waiter = nullptr;
     taskENTER_CRITICAL(&renderStateMux);
@@ -743,6 +755,7 @@ void ActivityManager::processPendingActivities() {
       pendingActivity = std::move(afterReturnActivity);
       pendingAction = PendingAction::Replace;
     }
+    overlayPreparationPending = false;
     if (pendingAction == PendingAction::Pop) {
       RenderLock lock;
 
@@ -857,6 +870,8 @@ void ActivityManager::processPendingActivities() {
 #endif
         // Move current activity to stack
         if (currentActivity) cancelReaderPinch(*currentActivity);
+        overlayPreparationPending = CROSSINK_APP_OVERLAY_PRERENDER && currentActivity &&
+                                    currentActivity->isEpubReaderActivity() && pendingActivity->requiresFreshBackdrop();
         stackActivities.push_back(std::move(currentActivity));
       }
 #if CROSSINK_APP_METALIO_TOUCH_ROUTING
@@ -1050,6 +1065,8 @@ void ActivityManager::notifyInputLockChanged(const bool locked) {
 }
 
 void ActivityManager::notifyUserInput() {
+  // Global shortcuts may take RenderLock before the activity gets its loop.
+  overlayPreparationPending = false;
   if (currentActivity) currentActivity->onUserInput();
 }
 
@@ -1320,6 +1337,7 @@ bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* r
 #else
   const bool preserveSleepFrame = request.isCableBoot();
 #endif
+  overlayPreparationPending = false;
   // Hold the visible page steady from the first sleep indication through reader saves.
   std::optional<RenderLock> lock(std::in_place);
   const bool readerPage = canSnapshotForSleepOverlay();

@@ -1496,6 +1496,25 @@ TEST(EpubTextGrayscaleTest, PrerenderLinesUsePsramAndSurvivePartialAllocationFai
   EXPECT_TRUE(fakeheap::live.empty());
 }
 
+TEST(EpubTextGrayscaleTest, SamePageMenuEditsInvalidatePreparedText) {
+  const ReaderUtils::PrerenderKey original{2, 5, 12, 4, 30, 10, 123, 7, 0, 1, 0};
+  auto edited = original;
+  EXPECT_EQ(original, edited);
+  // Font options and two-tone smoothing can change without repagination
+  // or a new font ID. Either change requires fresh pixels.
+  ++edited.ttfRendering;
+  EXPECT_NE(original, edited);
+  edited = original;
+  edited.twoTone = 1;
+  EXPECT_NE(original, edited);
+  edited = original;
+  ++edited.layout;
+  EXPECT_NE(original, edited);
+  edited = original;
+  ++edited.darkness;
+  EXPECT_NE(original, edited);
+}
+
 TEST(EpubTextGrayscaleTest, IdlePageMatchesBothForegroundPassesAndCancellationRestoresLiveTarget) {
   fakeheap::reset();
   RasterFont fixture(19);

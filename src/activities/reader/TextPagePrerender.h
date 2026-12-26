@@ -5,6 +5,14 @@
 
 namespace ReaderUtils {
 #if defined(BOARD_HAS_PSRAM) || (defined(FREEINK_FB_PSRAM) && FREEINK_FB_PSRAM) || defined(CROSSINK_MEMORY_TEST)
+// The live status bar and ruling are drawn after the cached text is restored.
+struct PrerenderKey {
+  int spine, page, pageCount, fontId, top, left;
+  uint32_t layout, ttfRendering;
+  uint8_t orientation, darkness, twoTone;
+  bool operator==(const PrerenderKey&) const = default;
+};
+
 // Only the caller publishes a completed page. A cancelled pass must leave
 // the live framebuffer and renderer ready for a normal foreground redraw.
 inline bool prerenderText(GfxRenderer& renderer, const Page& page, int fontId, int left, int top, uint8_t* bw,

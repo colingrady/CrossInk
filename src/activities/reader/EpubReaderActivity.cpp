@@ -1,7 +1,4 @@
 #include "EpubReaderActivity.h"
-#if CROSSINK_EPUB_PRERENDER
-#include "TextPagePrerender.h"
-#endif
 
 #include <Arduino.h>
 #include <BidiUtils.h>
@@ -7600,7 +7597,8 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   if (!prerenderTurnDirection || !section) textHistory.clear();
 #endif
   // Drop speculative data before a relayout, chapter change or other redraw.
-  if (!prerenderTurnDirection || !section) {
+  const bool coveredPageReady = std::exchange(preparedCoveredPage, false);
+  if ((!prerenderTurnDirection && !coveredPageReady) || !section) {
     preparedPageData.reset();
     preparedTextPage.reset();
   }
@@ -8585,8 +8583,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     std::unique_ptr<Page> p;
 #if CROSSINK_EPUB_PRERENDER
     // The page model is useful even on a cleanup turn that needs fresh pixels.
-    if (prerenderTurnDirection && !activeFootnotePreview && !section->isBuilding() && !section->isPartial() &&
-        preparedTextPage &&
+    if (preparedTextPage && !activeFootnotePreview && !section->isBuilding() && !section->isPartial() &&
         *preparedTextPage == prerenderKey(section->currentPage, renderFontId, layout.marginTop, layout.marginLeft)) {
       p = std::move(preparedPageData);
     }
@@ -9926,13 +9923,15 @@ EpubReaderActivity::PrerenderKey EpubReaderActivity::prerenderKey(const int page
           top,
           left,
           section->layoutSignature(),
+          sdFontSystem.scalableRenderOptionsGeneration(),
           static_cast<uint8_t>(renderer.getOrientation()),
-          SETTINGS.textDarkness};
+          SETTINGS.textDarkness,
+          SETTINGS.twoToneTextAA};
 }
 
 static bool hasPrerenderHeap() { return MemoryBudget::hasHeap(MemoryBudget::snapshot(), 60000, 24 * 1024); }
 
-void EpubReaderActivity::prerenderAdjacentPage(const int target, const int fontId, const int top, const int left) {
+void EpubReaderActivity::prerenderTextPage(const int target, const int fontId, const int top, const int left) {
   // Read only the atomic queue summary from the display task, not main-loop input state.
   if (pendingManualPageTurns.hasPending() || !hasPrerenderHeap()) return;
   const size_t bytes = renderer.getBufferSize();
@@ -9952,8 +9951,14 @@ void EpubReaderActivity::prerenderAdjacentPage(const int target, const int fontI
     return reader.backgroundBuildYieldForInput.load(std::memory_order_relaxed) ||
            reader.pendingManualPageTurns.hasPending() || readerInputWakePending();
   };
-  if (stop(this)) return;
+#else
+  // A covered page shares the render lock with the menu. Yield between
+  // glyph batches and lines, without changing refresh-time page turns.
+  if (target == section->currentPage) {
+    stop = [](void*) { return !activityManager.canPrepareOverlayClose() || readerInputWakePending(); };
+  }
 #endif
+  if (stop && stop(this)) return;
   auto page = section->loadPage(target, /*preferPsramText=*/true);
   auto* fonts = renderer.getFontCacheManager();
   if (!page || !fonts || page->hasImages() || !page->hasText()) return;
@@ -9975,6 +9980,28 @@ void EpubReaderActivity::prerenderAdjacentPage(const int target, const int fontI
   }
   LOG_DBG("ERS", "Prerendered text for page %d", target);
 }
+
+#if CROSSINK_APP_OVERLAY_PRERENDER
+void EpubReaderActivity::prepareForOverlayClose() {
+  // A closing menu presents this page again, so drawing the next one early is
+  // no use yet. The page itself prepares the next one when it returns.
+  if (!epub || !section || section->isBuilding() || section->isPartial() || relayoutWindow || activeFootnotePreview ||
+      !presentedPageUsesGrayscale || pagesUntilFullRefresh <= 1 || lastPresentedSpine != currentSpineIndex ||
+      lastPresentedPage != section->currentPage || !SETTINGS.textAntiAliasing || renderer.isDisplayInverted() ||
+      renderer.grayPlanesAreAbsolute() || !display.supportsTextPagePrerender()) {
+    return;
+  }
+  const int fontId = activeSectionFontId != 0 ? activeSectionFontId : SETTINGS.getReaderFontId();
+  // Legacy SD bitmap fonts read a whole style in one uncancellable batch.
+  if (renderer.isSdCardFont(fontId) && !sdFontSystem.hasResidentScalableFamily(SETTINGS.sdFontFamilyName)) return;
+  const ReaderViewportLayout layout = computeReaderViewportLayout(renderer, automaticPageTurnActive);
+  const GfxRenderer::TextDarknessScope darkness(renderer, SETTINGS.textDarkness);
+  preparedPageData.reset();
+  preparedTextPage.reset();
+  prerenderTextPage(section->currentPage, fontId, layout.marginTop, layout.marginLeft);
+  preparedCoveredPage = preparedTextPage.has_value();
+}
+#endif
 #endif
 
 bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fontId, const int orientedMarginTop,
@@ -10034,12 +10061,12 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
                                  !pendingManualPageTurns.hasPending() && !renderer.grayPlanesAreAbsolute() &&
                                  (renderer.combinesGrayscaleBase() || renderer.supportsDeferredGrayscaleBase()) &&
                                  display.supportsTextPagePrerender();
-  const bool forwardHit =
-      prerenderEligible && pagesUntilFullRefresh > 1 && turnDirection && prerenderBw && preparedTextPage &&
+  const bool preparedHit =
+      prerenderEligible && pagesUntilFullRefresh > 1 && prerenderBw && preparedTextPage &&
       deferredGrayscalePlanes.lsb && deferredGrayscalePlanes.msb && prerenderBwBytes == renderer.getBufferSize() &&
       deferredGrayscalePlanes.bytes == prerenderBwBytes &&
       *preparedTextPage == prerenderKey(section->currentPage, fontId, orientedMarginTop, orientedMarginLeft);
-  const uint8_t* preparedBw = forwardHit ? prerenderBw.get() : nullptr;
+  const uint8_t* preparedBw = preparedHit ? prerenderBw.get() : nullptr;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   const bool rememberText = prerenderEligible && !renderer.isDisplayInverted() &&
                             (pagesUntilFullRefresh > 1 || (pagesUntilFullRefresh == 0 && !cleanImageBasePending));
@@ -10470,7 +10497,7 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
   int deferredRefreshCountdown = trySinglePassEntry ? 2 : pagesUntilFullRefresh;
   void (*presentPrerender)(void*) = nullptr;
   void* presentContext = nullptr;
-#if (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_EEGO_A4) && !defined(SIMULATOR)
+#if CROSSINK_APP_OVERLAY_PRERENDER
   struct PresentContext {
     EpubReaderActivity& reader;
     std::optional<FontCacheManager::PrewarmScope>& currentFonts;
@@ -10479,7 +10506,7 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
     void run() {
       ran = true;
       currentFonts.reset();
-      reader.prerenderAdjacentPage(target, fontId, top, left);
+      reader.prerenderTextPage(target, fontId, top, left);
     }
   } next{*this,  pageRenderScope,   section ? section->currentPage + (turnDirection == -1 ? -1 : 1) : -1,
          fontId, orientedMarginTop, orientedMarginLeft};
@@ -11054,7 +11081,7 @@ void EpubReaderActivity::renderIdle() {
                                 target->top, target->left))
       return;
     const GfxRenderer::TextDarknessScope darkness(renderer, SETTINGS.textDarkness);
-    prerenderAdjacentPage(target->page, target->fontId, target->top, target->left);
+    prerenderTextPage(target->page, target->fontId, target->top, target->left);
     return;
   }
 #endif

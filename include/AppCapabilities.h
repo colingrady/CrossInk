@@ -39,6 +39,14 @@
 #endif
 #endif
 
+// These displays prepare the next EPUB page during refresh. Metalio uses a
+// separate idle queue and page history, which must survive menu interaction.
+#if (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_EEGO_A4) && !defined(SIMULATOR)
+#define CROSSINK_APP_OVERLAY_PRERENDER 1
+#else
+#define CROSSINK_APP_OVERLAY_PRERENDER 0
+#endif
+
 // Every button-only reader uses the full-screen menu and its bounded sample preview.
 #define CROSSINK_APP_READER_SAMPLE_PREVIEW (!CROSSINK_APP_CAP_TOUCH)
 
