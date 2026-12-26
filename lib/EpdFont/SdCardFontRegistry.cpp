@@ -523,6 +523,9 @@ bool SdCardFontRegistry::needsRefresh() const {
 
 void SdCardFontRegistry::invalidateIndex() {
   indexGeneration.fetch_add(1, std::memory_order_acq_rel);
+#if CROSSINK_SCALABLE_FONTS
+  HalScalableFont::forgetRemembered();
+#endif
   if (Storage.exists(fontcatalog::Path) && !Storage.remove(fontcatalog::Path))
     LOG_ERR("SDREG", "Could not invalidate font index");
 }

@@ -404,7 +404,7 @@ bool SdCardFontManager::loadDictionaryFamily(const SdCardFontFamilyInfo& family,
 bool SdCardFontManager::loadScalable(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t size,
                                      const freeink::font::FtFont::RenderOptions& renderOptions, const bool temporary) {
   lastLoadHadIntegrityWarning_ = false;
-  if (loadedFamilyName_ != family.name || !scalable_[0] || (!temporary && temporaryScalable_)) {
+  if (loadedFamilyName_ != family.name || !scalable_[0] || (!temporary && temporaryScalable_) || needsReopen()) {
     unloadAll(renderer);
     size_t totalBytes = 0;
     size_t faceCount = 0;
@@ -433,7 +433,11 @@ bool SdCardFontManager::loadScalable(const SdCardFontFamilyInfo& family, GfxRend
       --faceCount;
       auto font = makeUniqueNoThrow<HalScalableFont>();
       const auto mode = temporary ? HalScalableFont::FileMode::Temporary : HalScalableFont::FileMode::Auto;
-      if (!font || !font->openFile(file.path.c_str(), remaining, renderOptions, mode, faceCount)) {
+      // Many pages use no bold or italic. Once a style is known, a wake leaves
+      // its outlines on the card until a page needs them.
+      const bool postponed = font && !temporary && style && scalable_[0] &&
+                             font->openRemembered(style - 1, file.path.c_str(), remaining, renderOptions, faceCount);
+      if (!font || (!postponed && !font->openFile(file.path.c_str(), remaining, renderOptions, mode, faceCount))) {
         lastLoadHadIntegrityWarning_ = font && font->integrityMismatch() && font->lastFailureLooksLikeFontData();
         LOG_ERR("SDMGR", "Cannot load TTF face: %s", file.path.c_str());
         unloadAll(renderer);
@@ -474,6 +478,14 @@ bool SdCardFontManager::loadScalable(const SdCardFontFamilyInfo& family, GfxRend
     return false;
   }
   loadedPointSize_ = size;
-  return temporary || registerScalableContentSizes(renderer);
+  if (temporary) return true;
+  if (!registerScalableContentSizes(renderer)) return false;
+  for (unsigned style = 1; style < 4; ++style)
+    if (scalable_[style]) scalable_[style]->remember(style - 1);
+  return true;
+}
+bool SdCardFontManager::needsReopen() const {
+  return std::any_of(std::begin(scalable_), std::end(scalable_),
+                     [](const auto& font) { return font && font->needsReopen(); });
 }
 #endif

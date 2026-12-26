@@ -1048,6 +1048,35 @@ TEST_F(SectionPersistenceTest, IncrementalIndexReadFailurePreservesAndRetriesLas
   runFailedReadPreservesCache(true);
 }
 
+// A style that cannot be read would be measured with the regular face.
+TEST_F(SectionPersistenceTest, UnavailableFontStyleNeverReachesTheCache) {
+  SectionHarness harness;
+  createPriorCache(harness);
+  const std::vector<uint8_t> previous = Storage.bytes(harness.section.filePath);
+  const std::string htmlPath = "/cache/content/0/0.html";
+  storeText(htmlPath, "<html><body>font failure test</body></html>");
+  configureParserForOnePage(htmlPath);
+
+  ASSERT_TRUE(harness.section.loadSectionFile(harness.spec));
+  harness.renderer.fontReady = false;
+  EXPECT_FALSE(harness.section.createSectionFile(harness.spec));
+  EXPECT_FALSE(harness.section.startBuild(harness.spec));
+  expectReadablePriorCache(harness, previous);
+
+  // The font can be reloaded, and fail, while a build is paused.
+  harness.renderer.fontReady = true;
+  ASSERT_TRUE(harness.section.startBuild(harness.spec));
+  harness.renderer.fontReady = false;
+  EXPECT_FALSE(harness.section.buildSomeMore(1, true));
+  EXPECT_FALSE(harness.section.isBuilding());
+  EXPECT_EQ(testParserCalls, 0);
+  expectReadablePriorCache(harness, previous);
+
+  harness.renderer.fontReady = true;
+  ASSERT_TRUE(harness.section.createSectionFile(harness.spec));
+  EXPECT_EQ(harness.section.pageCount, 1);
+}
+
 TEST_F(SectionPersistenceTest, FullIndexWriteFailurePreservesAndRetriesLastGoodCache) {
   runFailedPageWritePreservesCache(false);
 }

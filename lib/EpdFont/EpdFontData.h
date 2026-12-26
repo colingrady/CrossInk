@@ -270,6 +270,8 @@ typedef struct EpdFontData {
   const uint8_t* (*bitmapHandler)(void*, const EpdGlyph*) = nullptr;
   int8_t (*kerningHandler)(void*, uint32_t, uint32_t) = nullptr;
   uint32_t (*ligatureHandler)(void*, uint32_t, uint32_t) = nullptr;
+  // Reads outlines that were left on the SD card. False if they are unusable.
+  bool (*prepareHandler)(void*) = nullptr;
 #endif
 #if CROSSINK_SCALABLE_FONTS
   // Non-owning identity shared by all sizes of one scalable face.

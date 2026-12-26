@@ -101,3 +101,25 @@ file(GLOB scalable_font_adapter_test_SHAPER_SOURCES ../../lib/OtShaper/*.cpp)
 target_sources(scalable_font_adapter_test PRIVATE ../../lib/EpdFont/ComplexShaper.cpp
   ../../lib/Utf8/Utf8.cpp ${scalable_font_adapter_test_SHAPER_SOURCES})
 target_include_directories(scalable_font_adapter_test PRIVATE ../../lib/OtShaper ../../lib/Utf8 ../complex_shaper/stubs)
+
+# The real family loader over files on disk, with file dates and byte counts.
+add_executable(scalable_font_reopen_test ScalableFontReopenTest.cpp
+  ../../lib/ScalableFont/HalScalableFont.cpp ../../lib/EpdFont/SdCardFontManager.cpp
+  ../../lib/EpdFont/SdCardFontRegistry.cpp ../../lib/EpdFont/EpdFontFamily.cpp ../../lib/EpdFont/EpdFont.cpp
+  ../../lib/EpdFont/ComplexShaper.cpp ../../lib/Utf8/Utf8.cpp
+  ${scalable_font_adapter_test_SHAPER_SOURCES} ${SOURCES})
+set_property(TARGET scalable_font_reopen_test PROPERTY CXX_STANDARD 20)
+target_compile_options(scalable_font_reopen_test PRIVATE -UNDEBUG)
+target_include_directories(scalable_font_reopen_test PRIVATE
+  reopen_stubs ../otf_fonts/stubs stubs ../sd_card_font_intervals/stubs
+  ../../lib/ScalableFont ../../lib/EpdFont ../../lib/Memory ../../lib/OtShaper ../../lib/Utf8 ../../src
+  ${SDK}/include ${SDK}/third_party/freetype/include ${SDK}/third_party/stb ../complex_shaper/stubs)
+target_compile_definitions(scalable_font_reopen_test PRIVATE
+  CROSSINK_SCALABLE_FONTS=1 SIMULATOR=1
+  FREEINK_FONT_ENABLE_AUTOHINT=1 FREEINK_FONT_ENABLE_NATIVE_HINTING=1 FREEINK_FONT_ENABLE_MONOCHROME=1)
+if(SANITIZE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(scalable_font_reopen_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(scalable_font_reopen_test PRIVATE -fsanitize=address,undefined)
+endif()
+add_test(NAME scalable_font_reopen COMMAND scalable_font_reopen_test
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/EpdFont/scalableFonts)

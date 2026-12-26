@@ -67,6 +67,7 @@ class Section {
     BuildContext();
     ~BuildContext();
 
+    int fontId = 0;
     std::unique_ptr<StagedChapter> stagedChapter;
     std::unique_ptr<CssParser> cssParser;
     std::unique_ptr<ChapterHtmlSlimParser> parser;

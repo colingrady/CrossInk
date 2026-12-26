@@ -12,6 +12,8 @@ inline bool failFontRead = false;
 inline bool failDirectoryWrapperAlloc = false;
 inline bool failOpenWrapperAlloc = false;
 inline unsigned directorySteps = 0;
+inline size_t fontBytesRead = 0;
+inline bool noFileDates = false;
 class HalFile {
   std::string path_;
   FILE* file_ = nullptr;
@@ -88,9 +90,16 @@ class HalFile {
     std::fseek(file_, pos, SEEK_SET);
     return n;
   }
+  uint32_t modificationTime() {
+    return noFileDates ? 0 : uint32_t(std::filesystem::last_write_time(path_).time_since_epoch().count() / 1000000000);
+  }
   bool seekSet(size_t offset) { return seek(offset); }
   bool seek(size_t offset) { return file_ && offset <= size() && std::fseek(file_, offset, SEEK_SET) == 0; }
-  int read(void* data, size_t length) { return file_ && !failFontRead ? std::fread(data, 1, length, file_) : 0; }
+  int read(void* data, size_t length) {
+    const size_t count = file_ && !failFontRead ? std::fread(data, 1, length, file_) : 0;
+    fontBytesRead += count;
+    return count;
+  }
   size_t write(const void* data, size_t length) { return file_ ? std::fwrite(data, 1, length, file_) : 0; }
   bool sync() { return file_ && std::fflush(file_) == 0; }
 };
