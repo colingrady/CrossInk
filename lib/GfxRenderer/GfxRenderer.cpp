@@ -3158,6 +3158,14 @@ void GfxRenderer::displayBuffer(const HalDisplay::RefreshMode refreshMode, const
   display.displayBuffer(refreshMode, fadingFix || turnOffScreen);
 }
 
+void GfxRenderer::displayMenuOverPage() const {
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  display.displayMenuOverPage(fadingFix);
+#else
+  displayBuffer();
+#endif
+}
+
 size_t GfxRenderer::readFramebufferRegion(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t* dst,
                                           size_t dstCapacity) const {
   if (frameBuffer == nullptr || dst == nullptr || w == 0 || h == 0) return 0;
