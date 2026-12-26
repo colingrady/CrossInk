@@ -83,6 +83,7 @@ jobs:
         if: matrix.environment == 'default'
         run: |
           python3 test/scripts/test_pending_firmware_boot.py
+          python3 test/scripts/test_saved_page_wake.py
           python3 test/scripts/test_firmware_recovery_picker.py
           python3 test/scripts/test_crash_task_context.py
           python3 test/scripts/test_verify_release_firmware.py

@@ -38,6 +38,7 @@
 #include "util/DictionaryRegistry.h"
 #include "util/FolderBookIterator.h"
 #include "util/ImageDisplayMode.h"
+#include "util/SavedPage.h"
 #include "util/SdDebugLog.h"
 #include "util/WordSelectNavigator.h"
 #if CROSSINK_SCALABLE_FONTS
@@ -13260,6 +13261,12 @@ class SimulatorSmokeTest {
             (frameAtPreparation != frameAtExit || finalFrame == frameAtExit))
           fail("Reading Stats must paint after reader saves");
         if (overlay && finalFrame != pageFrame) fail("Page Overlay retained the popup or lost its backdrop");
+        // The next wake shows this page first, so it must not include the sleep popup or screen.
+        if (APP_STATE.sleepPageSaved != (readerPage && !quickResume))
+          fail("Wrong decision to keep the page for waking");
+        if (APP_STATE.sleepPageSaved &&
+            (!SavedPage::load(renderer) || hashBytes(renderer.getFrameBuffer(), renderer.getBufferSize()) != pageFrame))
+          fail("The page kept for waking differs from the page that was on screen");
       }
     }
 

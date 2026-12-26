@@ -205,14 +205,19 @@ bool HalDisplay::restoreVisibleFrame() {
 }
 
 #if FREEINK_FB_PSRAM && !defined(SIMULATOR)
-bool HalDisplay::tryStartBootLogo() {
+bool HalDisplay::tryStartFrame(const RefreshMode mode) {
   HalSpiBus::Lock spiLock;
   // Keep a complete snapshot for the driver's post-refresh baseline write.
   // Leave another frame of headroom beyond the normal EPUB reserve.
   const size_t bytes = getBufferSize();
   if (!einkDisplay.supportsAsyncShadowRefresh() || !MemoryBudget::canAllocatePsram(2 * bytes)) return false;
   rejectPlainUiBaseline();
-  einkDisplay.displayBufferAsync(EInkDisplay::FAST_REFRESH);
+  einkDisplay.displayBufferAsync(convertRefreshMode(mode));
+  return true;
+}
+
+bool HalDisplay::tryStartBootLogo() {
+  if (!tryStartFrame(FAST_REFRESH)) return false;
   bootLogo = einkDisplay.isRefreshPending();
   return true;
 }

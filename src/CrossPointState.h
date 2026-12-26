@@ -39,6 +39,8 @@ class CrossPointState : public PersistableStore<CrossPointState> {
   }
   bool lastSleepFromReader = false;
   bool showBootScreen = true;
+  // True when SavedPage holds the reader page from the current sleep.
+  bool sleepPageSaved = false;
   // One-shot marker set when a Quick Lock timeout puts the device to sleep.
   // The next boot uses it only to discard Quick Lock's temporary frontlight state.
   bool quickLockResumePending = false;

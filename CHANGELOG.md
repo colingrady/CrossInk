@@ -22,6 +22,7 @@
 
 ### Changed
 
+- Waking into a book now shows your page before the book opens, whichever sleep screen you use. The page is saved to the SD card each time the reader goes to sleep.
 - Incremental EPUB indexing is now the default on all readers. Full Section remains available on devices without PSRAM.
 - Render EPUB and BMP images faster on ESP32-S3 readers, including when decoding images for the first time (adapted from CrossPoint #4575).
 - Use the screen's measured gray levels for unfiltered book covers and custom sleep images where supported (adapted from CrossPoint #4774).

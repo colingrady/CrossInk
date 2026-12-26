@@ -108,6 +108,9 @@ class HalDisplay {
   // false where it falls back to a blocking refresh.
   bool supportsAsyncRefresh() const;
 #if FREEINK_FB_PSRAM && !defined(SIMULATOR)
+  // Start refreshing the current frame and return, keeping a copy so the caller
+  // can reuse the framebuffer. False means nothing was drawn.
+  bool tryStartFrame(RefreshMode mode);
   bool tryStartBootLogo();
   bool bootLogoPending() const { return bootLogo && isRefreshPending(); }
 #endif

@@ -149,6 +149,7 @@ void CrossPointState::toJson(JsonDocument& doc) const {
   doc["pendingBookmarkParagraphIndex"] = pendingBookmarkParagraphIndex;
   doc["pendingClippingIndex"] = pendingClippingIndex;
   doc["showBootScreen"] = showBootScreen;
+  doc["sleepPageSaved"] = sleepPageSaved;
   doc["quickLockResumePending"] = quickLockResumePending;
   doc["quickLockRestoreFrontlight"] = quickLockRestoreFrontlight;
   doc["releaseNotesSeen"] = releaseNotesSeen;
@@ -207,6 +208,7 @@ bool CrossPointState::fromJson(JsonVariantConst doc) {
   pendingBookmarkParagraphIndex = doc["pendingBookmarkParagraphIndex"] | static_cast<uint16_t>(UINT16_MAX);
   pendingClippingIndex = doc["pendingClippingIndex"] | static_cast<uint16_t>(UINT16_MAX);
   showBootScreen = doc["showBootScreen"] | true;
+  sleepPageSaved = doc["sleepPageSaved"] | false;
   quickLockResumePending = doc["quickLockResumePending"] | false;
   quickLockRestoreFrontlight = doc["quickLockRestoreFrontlight"] | false;
   releaseNotesSeen = doc["releaseNotesSeen"] | static_cast<uint16_t>(0);

@@ -156,6 +156,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "util/DictionaryRegistry.h"
 #include "util/DoublePress.h"
 #include "util/FrontlightSchedule.h"
+#include "util/SavedPage.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SdDebugLog.h"
 #include "util/SleepWakePolicy.h"
@@ -1189,6 +1190,15 @@ static bool loadSleepFrameBuffer(bool consume = true) {
   return true;
 }
 
+// Show the framebuffer with a clean refresh, over whatever the sleep screen left.
+static void showSavedPage() {
+#if FREEINK_FB_PSRAM && !defined(SIMULATOR)
+  // The book can load while the panel refreshes.
+  if (renderer.supportsAsyncRefresh() && display.tryStartFrame(HalDisplay::HALF_REFRESH)) return;
+#endif
+  renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+}
+
 static bool preflightSleepFrameBuffer() {
   if (!Storage.exists(SLEEP_FRAME_FILE)) return false;
 
@@ -2100,6 +2110,7 @@ void setup() {
   };
 
   bool splashRearmSaveDeferred = false;
+  std::string guardedReaderPath;
   switch (resume) {
     case BootResume::Silent:
       // Splash skipped: the routing block below picks the target activity; the
@@ -2122,7 +2133,20 @@ void setup() {
       splashRearmSaveDeferred = SleepWakePolicy::canCombineSplashRearmWithReaderGuard(
           resumeBook(), pending_firmware_boot::pending(), rebootedFromPanic, shouldRestoreSleepFrame, recoverSleepFrame,
           clearWakeGhosting);
+      const bool hasSavedPage = splashRearmSaveDeferred && APP_STATE.sleepPageSaved;
+      APP_STATE.sleepPageSaved = false;
       if (!splashRearmSaveDeferred) APP_STATE.saveToFile();
+      if (hasSavedPage) {
+        // Save the crash guard before painting, as every other paint here does.
+        guardedReaderPath = APP_STATE.takeReaderResumePath();
+        if (SavedPage::load(renderer)) {
+          showSavedPage();
+          // Like Quick Resume, the page is now readable while its book opens.
+          quickResumeFrameVisible = true;
+          allowFastInitialReaderRefresh = true;
+        }
+        break;
+      }
       if (shouldRestoreSleepFrame && loadSleepFrameBuffer()) {
         quickResumeFrameVisible = true;
         if (gpio.deviceIsX3()) {
@@ -2169,8 +2193,9 @@ void setup() {
   }
 
   const bool firmwareBootPending = pending_firmware_boot::pending();
-  const bool shouldResumeReader = !firmwareBootPending && !rebootedFromPanic && resume != BootResume::Network &&
-                                  resume != BootResume::Silent && resumeBook();
+  const bool shouldResumeReader =
+      !guardedReaderPath.empty() || (!firmwareBootPending && !rebootedFromPanic && resume != BootResume::Network &&
+                                     resume != BootResume::Silent && resumeBook());
   // If the destination changed (such as Back being held), persist the re-arm
   // before handing control to any other activity. Otherwise takeReaderResumePath
   // saves both the re-arm and the reader load counter in one durable snapshot.
@@ -2289,7 +2314,8 @@ void setup() {
   } else {
     // Keep a restored Quick Resume page intact; otherwise use the normal loading delay.
     const auto notice = quickResumeFrameVisible ? ReaderOpeningNotice::Disabled : ReaderOpeningNotice::Delayed;
-    activityManager.goToReader(APP_STATE.takeReaderResumePath(), false, allowFastInitialReaderRefresh, false, notice);
+    if (guardedReaderPath.empty()) guardedReaderPath = APP_STATE.takeReaderResumePath();
+    activityManager.goToReader(std::move(guardedReaderPath), false, allowFastInitialReaderRefresh, false, notice);
   }
 
   if (resume == BootResume::Silent || resume == BootResume::Network) {

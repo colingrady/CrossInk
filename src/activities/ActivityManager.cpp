@@ -68,6 +68,7 @@
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
 #include "util/PluginEvents.h"
+#include "util/SavedPage.h"
 #include "util/SwipeAdjustment.h"
 #include "util/TwoFingerSwipe.h"
 
@@ -1328,6 +1329,12 @@ bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* r
   auto sleepActivity =
       makeUniqueNoThrow<SleepActivity>(renderer, mappedInput, readerPage, getCurrentBookPath(), allowTimeoutQuickResume,
                                        renderer.getOrientation(), preserveSleepFrame);
+  // Keep the page for the next wake before any sleep feedback is drawn over it.
+  // Quick Resume leaves the page on screen, so it does not need this copy.
+  if (!request.isCableBoot()) {
+    APP_STATE.sleepPageSaved = readerPage && !quickResume && canUpdateBackdropInPlace() &&
+                               !currentActivity->blocksGlobalInput() && SavedPage::save(renderer);
+  }
   // Image viewers can repaint on exit. Only these activities retain an early final frame.
   const bool fromReaderOrHome = readerPage || isHomeActivity();
   const bool earlyMoon = !preserveSleepFrame && !preparation && sleepActivity && quickResume && fromReaderOrHome;
