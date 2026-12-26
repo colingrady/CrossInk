@@ -5,7 +5,7 @@
 - **Sync Books** now also fetches up to five recent remote EPUB positions, including books you have not opened on this reader yet. Open a matching book later, even offline, to choose whether to continue from the remote position (Discussion #1047).
 - Set up to two custom HTTP headers per OPDS server for catalogs protected by services like Cloudflare Access (adapted from CrossPoint #3016).
 - Use **Settings > System > Advanced > SD Debug Logging** to collect CrossInk logs on the SD card without USB serial. Recording stops after 30 minutes of awake use or when the log reaches its size limit.
-- **Support for Metalio 4 Plus (ESP32-S31).** Includes native grayscale interface and sleep covers, high-density layouts, haptics, and customizable front and side button shortcuts.
+- **Support for Metalio 4 Plus (ESP32-S31).** Includes native grayscale interface and sleep covers, high-density layouts, haptics, and customizable front and side button shortcuts. The reader prepares the next EPUB text page while you read.
 - Choose which directions mean Previous and Next when rotating with Orientation Aware in **Page Turn Directions** under the Orientation Aware setting for Side Buttons or Front Buttons (where available).
 - Choose a separator for the top or bottom reader status bar without centering its items ([Discussion #1023](https://github.com/uxjulia/CrossInk/discussions/1023)).
 - Assign a Double-Press shortcut to the power button or either side button. Existing assignments and wake behavior stay unchanged until you opt in.
@@ -17,6 +17,8 @@
 - Use **More > Search Book** in an EPUB to find words or phrases, preview matches, and return to your original page. You can also assign **Search Book** to buttons, gestures, or Quick Actions. Adapted from [bisbille and thefamousmoe](https://github.com/uxjulia/CrossInk/discussions/1010#discussioncomment-20703082).
 - Zoom and pan EPUB illustrations up to 4× with buttons or touch. **Zoom Image** appears first under **More** when the page has a zoomable illustration, and can also be assigned to Quick Actions or a shortcut. Adapted from [TatsukiJane’s touch viewer](https://github.com/uxjulia/CrossInk/discussions/1027) and [Dustan Holland’s CrossMoe](https://github.com/thefamousmoe/CrossMoe/tree/v1.3.0-rc.1).
 - Dessen apps can show your current and best reading streaks and the last four weeks of daily reading time on this device.
+- On touch devices, swipe left or right in Settings to move between category tabs.
+- Choose **Book's Style**, **Auto** or **0–5** spaces under **Paragraph Indentation** for EPUBs. **Auto** replaces **Force Paragraph Indents**. Extra Paragraph Spacing now works independently. Adapted from [meat-holic’s #3727](https://github.com/crosspoint-reader/crosspoint-reader/pull/3727) and [brianhuster’s #4940](https://github.com/crosspoint-reader/crosspoint-reader/pull/4940).
 
 ### Changed
 
@@ -25,7 +27,7 @@
 - Use the screen's measured gray levels for unfiltered book covers and custom sleep images where supported (adapted from CrossPoint #4774).
 - Reduce screen flicker during font and plugin downloads, Calibre transfers, and firmware updates by refreshing only the changing area on supported displays (adapted from CrossPoint #4799).
 - Speed up EPUB page turns on supported X4 Pro, X4 Classic, and EEGO A4 panels by preparing the next text page during refresh and reusing it without another SD card read when memory allows (adapted from CrossPoint #4518).
-- Show the part name next to nested EPUB chapter titles in the Frontlight drawer.
+- Show the part name next to nested EPUB chapter titles in the Frontlight drawer, and wrap long chapter titles onto two lines when space allows.
 - On touch readers, outline the available targets in the EPUB Footnotes picker so it is clear where to tap (adapted from CrossPoint #4842).
 - On readers with PSRAM, reopen long EPUB chapters and return to your place sooner after changing fonts or spacing. Text stays in place while page counts update, and the status bars show estimates until pagination finishes.
 - On dual-core readers with PSRAM, prepare upcoming EPUB chapters in the background while you read.
@@ -34,11 +36,16 @@
 - When a dictionary lookup misses, automatically look for alternative forms and label the match ([#1038](https://github.com/uxjulia/CrossInk/issues/1038)).
 - Reduce firmware size by sharing menu setup and removing unused UI styling code (adapted from CrossPoint #4916).
 - Reduce memory retained when displaying book and chapter progress in the reader (adapted from CrossPoint #4954).
-- Lay out and draw EPUB text faster with scalable fonts on PSRAM readers, especially pages with mixed regular, bold and italic text (adapted from [Discussion #1057](https://github.com/uxjulia/CrossInk/discussions/1057) and [#1059](https://github.com/uxjulia/CrossInk/discussions/1059)).
+- Lay out and draw EPUB text faster with scalable fonts on PSRAM readers, especially pages with mixed regular, bold and italic text (adapted from [Discussion #1057](https://github.com/uxjulia/CrossInk/discussions/1057), [#1059](https://github.com/uxjulia/CrossInk/discussions/1059), and [#1062](https://github.com/uxjulia/CrossInk/discussions/1062) by Colin Grady).
 - Open large EPUBs and load chapters with fewer SD card operations, reusing the ZIP file list on readers with PSRAM and buffering metadata on all readers (adapted from [Discussions #1058](https://github.com/uxjulia/CrossInk/discussions/1058), [#1060](https://github.com/uxjulia/CrossInk/discussions/1060), and [#1061](https://github.com/uxjulia/CrossInk/discussions/1061)).
+- Skip the extra screen refresh while EPUB images load on BOOX Picco.
+- Load built-in reading fonts faster at startup and wake on ESP32-S3 readers ([Discussion #1063](https://github.com/uxjulia/CrossInk/discussions/1063) by Colin Grady).
+- On touch readers, the Dashboard theme uses the full screen height for a progress bar and the book's author on Home and the sleep screen. Average session time replaces the progress figure beside the cover.
+- Make Back and the + and − buttons easier to tap in reader settings, especially on Metalio 4 Plus.
 
 ### Fixed
 
+- Show the saved EPUB chapter consistently when opening Dashboard Home.
 - Keep unrelated authors with similar names separate in the Library, including Cyrillic names (#1055).
 - Give longer translated button labels more room in the Lyra themes (adapted from CrossPoint #4956).
 - Enable charging on BOOX Picco units equipped with the AW32001 charger (#1051, FreeInk SDK #287).
@@ -69,9 +76,13 @@
 - Avoid invalid pixel reads when upscaling JPEG illustrations in EPUBs (adapted from CrossPoint #4822).
 - Keep interrupted EPUB, TXT, and XTC cover generation from leaving incomplete cached covers (adapted from CrossPoint #4926).
 - Open folders on the first press when choosing a folder for **Prepare Books While Charging**.
-- Keep Bengali conjuncts and other Indic letter combinations together more reliably on X3 and X4 when memory is low, including in long paragraphs.
+- Keep Bengali conjuncts and other Indic letter combinations together more reliably on X3 and X4 when memory is low, including in long paragraphs. Bengali fonts can also join letters on readers with a smaller 1 MiB cache partition.
 - Hide side-button hints in landscape on the keyboard and in the folder picker.
 - Preserve intentional Unicode spacing, hyphenation, and publisher styles while removing unused CSS when optimizing EPUBs through File Transfer.
+- Respect **Long-Press Text** for single-word selections even if your finger moves slightly.
+- Preserve unreadable EPUB and XTC reading positions instead of overwriting them with the first page (adapted from CrossPoint #4866).
+- On X4, refresh the battery estimate when USB power is connected or disconnected (adapted from CrossPoint #4866).
+- On readers with PSRAM, keep the main text of EPUBs at your chosen size while preserving the relative size of headings and notes. Inky and File Transfer can normalize body text on all devices by default. Readers respect the saved choice in newly optimized books (adapted from [Discussion #1066](https://github.com/uxjulia/CrossInk/discussions/1066) by Colin Grady).
 
 ## [v2.1.0] - 2026-12-22
 

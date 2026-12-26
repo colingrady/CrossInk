@@ -1,4 +1,9 @@
-# Metalio E-Ink4 Plus bring-up
+---
+title: Metalio E4 Plus
+nav_order: 15.5
+---
+
+# Metalio E-Ink4 Plus
 
 The Plus is an ESP32-S31 device. It is not the original Metalio E-Ink 4 or an
 ESP32-S3 reader. Do not use another device's firmware, bootloader or partition
@@ -29,6 +34,24 @@ this UI setting. Existing preferences and UI sizes on other devices are unchange
 The default name is **CrossInk Metalio 4 Plus**. Nearby transfers use the short
 name **Metalio 4 Plus** to fit the existing protocol; custom names still win.
 
+## Flash layout
+
+Metalio Plus uses the same partition layout as CrossPoint's expanded 16 MiB
+layout: two 7.69 MiB application slots, at `0x10000` and `0x7c0000`, and
+512 KiB of SPIFFS. This gives firmware more space while keeping NVS and OTA
+metadata at the same addresses. Language and hyphenation packs use the existing
+SD-cache/PSRAM fallback on the smaller data partition, as on Picco.
+
+Existing early CrossInk test installations with 6.25 MiB slots must be
+reinstalled once via USB using the matching four-image bundle to adopt the
+new layout; an SD-card/OTA update only writes the app and will not migrate
+partitions. Back up the full flash and SD card first. Reinstall any missing
+language/hyphenation packs from the SD source packs after migration; do not
+erase all flash or replace NVS. The compatible partition table alone does not
+make another build's bootloader safe: the application and bootloader must
+still use the same ESP-IDF build. Update Inky's Metalio companion assets and
+layout verification alongside this change before public use.
+
 ## Buttons
 
 Home uses its own **Controls → Home Button** settings. The two bezel page
@@ -39,9 +62,9 @@ Page and Next Page, respectively. The physical **Side Shortcut** under
 **Controls → Side Buttons** offers **Short-Press**, **Double-Press**, and
 **Long-Press** while reading. All three double actions default to **Ignore**.
 Menu navigation is unchanged, and Home and the touch Back control remain available.
-Orientation-aware controls and the Classic/Directional menu modes use the
-same front-button routing as Xteink. In inverted portrait, the all-buttons
-mode reverses the bezel pair without moving the separate BOOT key.
+**Orientation Aware** is an on/off toggle for the capacitive page keys. Enable it to configure
+[Page Turn Directions](./controls.md#side-button-actions). The separate Home
+key retains its own assignments.
 
 ## Haptics
 

@@ -41,6 +41,7 @@
 #include "components/DrawerHandle.h"
 #include "components/ReaderBookSummary.h"
 #include "components/ReaderSliderHints.h"
+#include "components/ReaderSliderSteps.h"
 #include "components/SliderValue.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
@@ -82,7 +83,7 @@ constexpr int16_t tabBarHeightForDevice() {
 constexpr int16_t FONT_FAMILY_ROW_HEIGHT_REDUCTION = 8;
 constexpr int16_t BACK_CARET_VISUAL_INSET = 5;
 constexpr int16_t BACK_ICON_VISIBLE_LEFT_INSET = 7;
-constexpr int16_t BACK_CARET_HIT_WIDTH = 64;
+constexpr int16_t BACK_CARET_HIT_WIDTH = device_ui::pixels(96);
 constexpr int LANDSCAPE_ROOT_ROWS = 4;
 // Sentinel ACTION_KEYPAD_KEY values for the grid's two non-digit keys; digits use
 // their own 0-9 value. Backspace is a separate button (ACTION_KEYPAD_BACKSPACE),
@@ -243,6 +244,7 @@ void drawReaderSliderRow(fui::Screen<MaxInteractions>& screen, const ReaderSlide
   if (row.maximumLabel)
     stepWidth =
         std::max(stepWidth, screen.target().measureText(endpointText.font, row.maximumLabel, endpointText).width);
+  if (CROSSINK_APP_CAP_TOUCH) stepWidth = ReaderSliderSteps::width(screen.theme(), band.width, stepWidth);
   const int16_t sideGap = static_cast<int16_t>(stepWidth + screen.theme().spaceSm);
   // In the narrow button landscape column, put the range at the track ends
   // and the current value beside its caption. Keyboard step hints remain below.
@@ -255,26 +257,7 @@ void drawReaderSliderRow(fui::Screen<MaxInteractions>& screen, const ReaderSlide
       screen.target().text(fui::Rect{static_cast<int16_t>(band.right() - stepWidth), band.y, stepWidth, band.height},
                            row.maximumLabel, endpointStyle);
   } else {
-    fui::ButtonProps step;
-    step.text = screen.theme().bodyText;
-    step.text.bold = true;
-    step.styles = fui::plainStyles();
-    step.inputMask = fui::InputTouch;
-    step.enabled = row.enabled;
-    step.minTouchSize = stepWidth;
-    step.label = "-";
-    step.action = row.decrement;
-    step.value = -1;
-    step.hitPadding.right = screen.theme().spaceSm;
-    fui::button(screen.frame(), fui::Rect{band.x, band.y, stepWidth, band.height}, step);
-
-    const int16_t plusX = static_cast<int16_t>(band.right() - stepWidth);
-    step.label = "+";
-    step.action = row.increment;
-    step.value = 1;
-    step.hitPadding.left = screen.theme().spaceSm;
-    step.hitPadding.right = 0;
-    fui::button(screen.frame(), fui::Rect{plusX, band.y, stepWidth, band.height}, step);
+    ReaderSliderSteps::draw(screen, rect, band, stepWidth, row.decrement, row.increment, row.enabled);
   }
 
   const fui::Rect trackRect = band.inset(fui::Insets{0, sideGap, 0, sideGap});
@@ -735,7 +718,7 @@ ReaderSettingsDraft EpubReaderDrawerActivity::captureSettings() {
   value.hyphenationEnabled = SETTINGS.hyphenationEnabled;
   value.publisherPageNumbers = SETTINGS.publisherPageNumbers;
   value.extraParagraphSpacing = SETTINGS.extraParagraphSpacing;
-  value.forceParagraphIndents = SETTINGS.forceParagraphIndents;
+  value.paragraphIndentation = SETTINGS.paragraphIndentation;
   value.embeddedStyle = SETTINGS.embeddedStyle;
   value.publisherFonts = SETTINGS.publisherFonts;
   value.imageRendering = SETTINGS.imageRendering;
@@ -767,7 +750,7 @@ void EpubReaderDrawerActivity::applySettings(const ReaderSettingsDraft& value) {
   SETTINGS.hyphenationEnabled = value.hyphenationEnabled;
   SETTINGS.publisherPageNumbers = value.publisherPageNumbers;
   SETTINGS.extraParagraphSpacing = value.extraParagraphSpacing;
-  SETTINGS.forceParagraphIndents = value.forceParagraphIndents;
+  SETTINGS.paragraphIndentation = value.paragraphIndentation;
   SETTINGS.embeddedStyle = value.embeddedStyle;
   SETTINGS.publisherFonts = value.publisherFonts;
   SETTINGS.imageRendering = value.imageRendering;
@@ -1167,21 +1150,20 @@ void EpubReaderDrawerActivity::buildPaneHeader(UiApp::ScreenType& screen) {
   fui::ButtonProps back;
   back.action = ACTION_BACK;
   back.styles = fui::plainStyles();
-  back.minTouchSize = screen.theme().minTouchSize;
+  back.minTouchSize = 0;
   const int16_t buttonSize = static_cast<int16_t>(rect.height - 8);
   const auto& backIcon = uiLucideIcon(icon_back_32, buttonSize - 8);
   back.icon = fui::bitmapFromIcon(backIcon);
   const int visibleLeftInset =
       backIcon.w == icon_back_32.w ? BACK_ICON_VISIBLE_LEFT_INSET : device_ui::pixels(BACK_ICON_VISIBLE_LEFT_INSET);
-  // The caret stays at the left edge, but reserve a wide header-only tap band
-  // to its right. It does not grow vertically into the pane's first control.
-  back.hitPadding.right = std::max<int16_t>(0, static_cast<int16_t>(BACK_CARET_HIT_WIDTH - buttonSize));
   const int16_t centeredIconInset = std::max<int16_t>(0, static_cast<int16_t>((buttonSize - 8 - backIcon.w) / 2));
   const int16_t leadingInset = static_cast<int16_t>(BACK_CARET_VISUAL_INSET - 4 - centeredIconInset - visibleLeftInset);
-  fui::button(
-      screen.frame(),
-      fui::Rect{static_cast<int16_t>(rect.x + leadingInset), static_cast<int16_t>(rect.y + 4), buttonSize, buttonSize},
-      back);
+  // Cover the inset up to the sheet edge, but stop exactly at the first row.
+  const int16_t left = static_cast<int16_t>(rect.x - DRAWER_SIDE_INSET);
+  const int16_t iconX = static_cast<int16_t>(rect.x + leadingInset);
+  back.hitPadding = fui::Insets{4, static_cast<int16_t>(left + BACK_CARET_HIT_WIDTH - iconX - buttonSize), 4,
+                                static_cast<int16_t>(iconX - left)};
+  fui::button(screen.frame(), fui::Rect{iconX, static_cast<int16_t>(rect.y + 4), buttonSize, buttonSize}, back);
 }
 
 #ifdef SIMULATOR
@@ -1573,6 +1555,7 @@ void EpubReaderDrawerActivity::buildConfirmButton(UiApp::ScreenType& screen) {
   confirm.text.align = fui::TextAlign::Center;
   confirm.text.bold = true;
   confirm.minTouchSize = buttonHeight;
+  confirm.hitPadding.top = confirm.hitPadding.bottom = screen.theme().spaceLg;
   screen.button(confirm, rect);
 }
 
@@ -1919,6 +1902,7 @@ void EpubReaderDrawerActivity::activateRow(const RowId row) {
     case RowId::Orientation:
     case RowId::Alignment:
     case RowId::Images:
+    case RowId::ParagraphIndentation:
     case RowId::PublisherFonts:
     case RowId::RenderMode:
     case RowId::BookWordHoldAction:
@@ -2004,7 +1988,6 @@ void EpubReaderDrawerActivity::activateRow(const RowId row) {
     case RowId::Hyphenation:
     case RowId::PublisherPages:
     case RowId::ExtraSpacing:
-    case RowId::ForceIndents:
     case RowId::EmbeddedStyle:
     case RowId::AutoFitLineSpacing:
       toggleSetting(row);
@@ -2112,9 +2095,6 @@ void EpubReaderDrawerActivity::toggleSetting(const RowId row) {
     case RowId::ExtraSpacing:
       draft.extraParagraphSpacing = !draft.extraParagraphSpacing;
       break;
-    case RowId::ForceIndents:
-      draft.forceParagraphIndents = !draft.forceParagraphIndents;
-      break;
     case RowId::EmbeddedStyle:
       draft.embeddedStyle = !draft.embeddedStyle;
       break;
@@ -2194,6 +2174,12 @@ void EpubReaderDrawerActivity::showEnumOptions(const RowId row) {
       setLabels(SettingLabels::alignment);
       raw = {0, 1, 2, 3, 4};
       currentRaw = draft.paragraphAlignment;
+      break;
+    case RowId::ParagraphIndentation:
+      title = StrId::STR_PARAGRAPH_INDENTATION;
+      setLabels(SettingLabels::paragraphIndentation);
+      raw = {0, 1, 2, 3, 4, 5, 6, 7};
+      currentRaw = draft.paragraphIndentation;
       break;
     case RowId::PublisherFonts:
       title = StrId::STR_PUBLISHER_FONTS;
@@ -2335,6 +2321,10 @@ void EpubReaderDrawerActivity::selectEnumOption(const int index) {
     case RowId::TextDarkness:
       draft.textDarkness = value;
       markSettingChanged(ReaderSettingsChangeMask::Preview | ReaderSettingsChangeMask::NonLayout);
+      break;
+    case RowId::ParagraphIndentation:
+      draft.paragraphIndentation = value;
+      markSettingChanged(ReaderSettingsChangeMask::Relayout);
       break;
     case RowId::PublisherFonts:
       draft.publisherFonts = value;
@@ -3361,8 +3351,8 @@ const char* EpubReaderDrawerActivity::rowLabel(const RowId row) const {
       return tr(STR_EXTRA_SPACING);
     case RowId::AutoFitLineSpacing:
       return tr(STR_EPUB_AUTO_FIT_LINE_SPACING);
-    case RowId::ForceIndents:
-      return tr(STR_FORCE_PARAGRAPH_INDENTS);
+    case RowId::ParagraphIndentation:
+      return tr(STR_PARAGRAPH_INDENTATION);
     case RowId::PublisherFonts:
       return tr(STR_PUBLISHER_FONTS);
     case RowId::EmbeddedStyle:
@@ -3542,6 +3532,10 @@ const char* EpubReaderDrawerActivity::rowValue(const RowId row, char* buffer, co
       const auto labels = SettingLabels::alignment;
       return I18N.get(labels.begin()[std::min<size_t>(draft.paragraphAlignment, labels.size() - 1)]);
     }
+    case RowId::ParagraphIndentation: {
+      const auto labels = SettingLabels::paragraphIndentation;
+      return I18N.get(labels.begin()[std::min<size_t>(draft.paragraphIndentation, labels.size() - 1)]);
+    }
     case RowId::PublisherFonts: {
       const auto labels = SettingLabels::publisherFonts;
       return I18N.get(labels.begin()[std::min<size_t>(draft.publisherFonts, labels.size() - 1)]);
@@ -3596,7 +3590,6 @@ bool EpubReaderDrawerActivity::rowIsToggle(const RowId row) const {
     case RowId::Hyphenation:
     case RowId::PublisherPages:
     case RowId::ExtraSpacing:
-    case RowId::ForceIndents:
     case RowId::EmbeddedStyle:
     case RowId::AutoFitLineSpacing:
 #if CROSSINK_SCALABLE_FONTS
@@ -3654,8 +3647,6 @@ bool EpubReaderDrawerActivity::rowToggleValue(const RowId row) const {
       return draft.extraParagraphSpacing;
     case RowId::AutoFitLineSpacing:
       return draft.epubAutoFitLineSpacing;
-    case RowId::ForceIndents:
-      return draft.forceParagraphIndents;
 #if CROSSINK_SCALABLE_FONTS
     case RowId::TtfStemDarkening:
       return ttfRenderProfile.stemDarkening;

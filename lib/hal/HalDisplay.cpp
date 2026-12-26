@@ -235,7 +235,7 @@ void HalDisplay::powerOffBetweenFrames() { einkDisplay.powerOffBetweenFrames(); 
 bool HalDisplay::supportsAsyncRefresh() const { return einkDisplay.supportsAsyncRefresh(); }
 
 bool HalDisplay::supportsTextPagePrerender() const {
-  if (BoardConfig::isEegoA4()) return true;
+  if (BoardConfig::isEegoA4() || BoardConfig::isMetalioEInk4Plus()) return true;
   const auto* controller = getControllerName();
   return (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) && controller &&
          (std::strcmp(controller, "UC8179") == 0 || std::strcmp(controller, "UC8279") == 0);
@@ -379,6 +379,9 @@ void HalDisplay::writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t* rows, ui
 }
 
 bool HalDisplay::shouldSkipImageBlanking() const {
+  // Picco's driver handles cleanup after grayscale. Send the completed
+  // monochrome or Night Mode page without a white image frame first.
+  if (BoardConfig::isPicco()) return true;
   // CrossInk's extra white-image pass is redundant on UC8179. Its driver
   // always supports async display; the existing query also excludes inverted
   // output, a pending inversion transition, and an uninitialized driver.

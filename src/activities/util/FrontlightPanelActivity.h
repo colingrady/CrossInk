@@ -52,9 +52,9 @@ class FrontlightPanelActivity final : public Activity {
   freeink::ui::Rect drawerHandleRect{};
   std::vector<std::string> readerTitleLines;
   std::vector<std::string> readerProgressLines;
-  // Cleared by computePanelBottom() when the chapter line cannot fit beside
-  // the controls (e.g. landscape at Large scale).
-  bool showChapterLine = false;
+  // Prepared once for each draw; height calculation and drawing use the same
+  // lines, dropping to one (or zero) when the controls need more space.
+  std::vector<std::string> readerChapterLines;
 
   static void panelScreen(UiApp::ScreenType& screen, void* user);
   static void onBrightnessEvent(const freeink::ui::ActionEvent& event, void* user);
@@ -86,7 +86,7 @@ class FrontlightPanelActivity final : public Activity {
   void openGlobalSettings();
   void drawHeader();
   bool showsBookProgress() const;
-  const char* bookSummaryChapter() const;
+  void prepareChapterLines(int maxLines);
   std::string formatChapterLabel(int font, int width) const;
   int bookSummaryHeight() const;
   void drawBookProgress();
@@ -107,10 +107,16 @@ class FrontlightPanelActivity final : public Activity {
   // it dismisses the overlay back to the current screen.
   bool handleHomeGesture() override;
   bool requiresFreshBackdrop() const override { return true; }
+#if CROSSINK_HAS_NATIVE_GRAY16 || defined(SIMULATOR)
+  // A reader-backed drawer overlays the book rather than switching to the
+  // calibrated UI waveform, which would clean the whole reader frame.
+  bool wantsNativeGrayFrame() const override { return !context.activeReaderBook; }
+#endif
 #ifdef SIMULATOR
   freeink::ui::Rect simulatorQuickActionRect(int index) const;
   freeink::ui::Rect simulatorHandleRect() const { return drawerHandleRect; }
-  bool simulatorShowsChapterLine() const { return showChapterLine; }
+  bool simulatorShowsChapterLine() const { return !readerChapterLines.empty(); }
+  const std::vector<std::string>& simulatorChapterLines() const { return readerChapterLines; }
   bool simulatorShowsReaderDetails() const { return context.showReaderDetails; }
   Rect simulatorHomeButtonRect() const { return homeButtonRect(); }
   Rect simulatorSyncOptionRect(const int index) const { return optionPopup.simulatorOptionRect(index); }

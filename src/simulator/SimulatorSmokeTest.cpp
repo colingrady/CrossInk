@@ -144,7 +144,9 @@
 #include "components/TouchRegistry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "components/UiAppHelpers.h"
 #include "components/themes/dashboard/DashboardTheme.h"
+#include "components/themes/minimal/CalibratedThemeLayout.h"
 #include "components/themes/minimal/MinimalTheme.h"
 #include "simulator/SimulatorHomeKeyInput.h"
 #include "sync/BookSyncFile.h"
@@ -1368,6 +1370,91 @@ std::optional<uint32_t> EpubReaderCompletionSmokeTest::statusAnchor;
 
 // Inspect values after dispatching physical key edges through each real slider loop.
 struct SliderOrientationSmokeTest {
+#if CROSSINK_APP_CAP_TOUCH
+  template <typename Picker>
+  static void tap(Picker& picker, int x, int y) {
+    auto& input = picker.mappedInput;
+    input.simulatorInjectTouchDown(x, y);
+    picker.loop();
+    input.simulatorClearInputFrame();
+    input.simulatorInjectTouchRelease(x, y);
+    picker.loop();
+    input.simulatorClearInputFrame();
+  }
+
+  // Check the published rectangles after FreeInkUI minimum-size expansion.
+  template <typename App>
+  static bool checkStepRow(const App& app, int action, int trackAction, int& top, int bottom, int labelEnd = 0) {
+    freeink::ui::Interaction plus, minus, track;
+    const int x = app.device().safeRect().right() - 32;
+    for (int y = top; y < bottom; ++y) {
+      if (!app.hitPublished(x, y, action, plus)) continue;
+      const int center = plus.rect.y + plus.rect.height / 2;
+      if (!app.hitPublished(plus.rect.x - 1, center, trackAction, track) ||
+          !app.hitPublished(track.rect.x - 1, center, action, minus))
+        return false;
+      const int minimum = device_ui::pixels(44);
+      if (minus.rect.x < labelEnd || minus.value != -1 || plus.value != 1 || minus.rect.width < minimum ||
+          plus.rect.width < minimum || plus.rect.height < minimum || minus.rect.y != plus.rect.y ||
+          minus.rect.height != plus.rect.height || minus.rect.right() != track.rect.x ||
+          track.rect.right() != plus.rect.x || plus.rect.y < top || plus.rect.bottom() > bottom || track.rect.y < top ||
+          track.rect.bottom() > bottom)
+        return false;
+      top = std::max(plus.rect.bottom(), track.rect.bottom());
+      return true;
+    }
+    return false;
+  }
+
+  static bool checkPicker(IntervalSelectionActivity& picker) {
+    int top = picker.pickerHeaderRect().y + picker.pickerHeaderRect().height;
+    if (!checkStepRow(picker.app, picker.ACTION_STEP, picker.ACTION_SLIDER, top, renderer.getScreenHeight()))
+      return false;
+    freeink::ui::Interaction plus;
+    const int x = picker.app.device().safeRect().right() - 32;
+    if (!picker.app.hitPublished(x, top - 1, picker.ACTION_STEP, plus)) return false;
+    const int before = picker.value;
+    tap(picker, plus.rect.x, top - 1);
+    if (picker.value != before + picker.smallStep) return false;
+    tap(picker, picker.app.device().safeRect().x + 1, plus.rect.y);
+    return picker.value == before;
+  }
+
+  static bool checkDrawer(EpubReaderDrawerActivity& drawer) {
+    const auto back = drawer.simulatorActionRect(-1);
+    freeink::ui::Interaction tab;
+    if (back.width < device_ui::pixels(80) ||
+        !drawer.app.hitPublished(renderer.getScreenWidth() / 2, drawer.app.device().safeRect().bottom() - 32,
+                                 drawer.ACTION_TAB, tab))
+      return false;
+    int top = back.bottom();
+    int bottom = tab.rect.y;
+    if (drawer.state.pane == ReaderDrawerPane::AutoPageTurn) {
+      freeink::ui::Interaction confirm;
+      if (!drawer.app.hitPublished(renderer.getScreenWidth() / 2, bottom - 1, drawer.ACTION_CONFIRM, confirm) ||
+          confirm.rect.bottom() > bottom)
+        return false;
+      bottom = confirm.rect.y;
+    }
+    const auto pane = drawer.state.pane;
+    const bool dual = pane == ReaderDrawerPane::Spacing || pane == ReaderDrawerPane::Margins;
+    int labelEnd = 0;
+    if (dual) {
+      const auto& text = drawer.app.theme().bodyText;
+      const auto width = [&](const char* label) { return drawer.uiTarget.measureText(text.font, label, text).width; };
+      const int widest = pane == ReaderDrawerPane::Spacing
+                             ? std::max(width(tr(STR_LINE_SPACING)), width(tr(STR_WORD_SPACING)))
+                             : std::max(width(tr(STR_TOP_BOTTOM)), width(tr(STR_LEFT_RIGHT)));
+      labelEnd = drawer.app.device().safeRect().x + 16 + widest;
+    }
+    if (!checkStepRow(drawer.app, drawer.ACTION_STEP, drawer.ACTION_SLIDER, top, bottom, labelEnd)) return false;
+    if (dual && !checkStepRow(drawer.app, drawer.ACTION_STEP + 3, drawer.ACTION_SLIDER + 3, top, bottom, labelEnd))
+      return false;
+    tap(drawer, back.right() - 1, back.bottom() - 1);
+    return drawer.state.pane ==
+           (pane == ReaderDrawerPane::CharacterSpacing ? ReaderDrawerPane::ReaderFont : ReaderDrawerPane::Root);
+  }
+#endif
   static int value(const IntervalSelectionActivity& slider) { return slider.value; }
   static bool clearsHeader(const IntervalSelectionActivity& slider) {
     const auto header = slider.pickerHeaderRect();
@@ -1381,20 +1468,11 @@ struct SliderOrientationSmokeTest {
 #if CROSSINK_APP_CAP_TOUCH
     const auto bar = slider.legacyBarRect();
     const auto layout = slider.legacyLayout();
-    auto& input = slider.mappedInput;
     const int original = slider.value;
-    const auto tap = [&](const int x, const int y) {
-      input.simulatorInjectTouchDown(x, y);
-      slider.loop();
-      input.simulatorClearInputFrame();
-      input.simulatorInjectTouchRelease(x, y);
-      slider.loop();
-      input.simulatorClearInputFrame();
-    };
-    tap(bar.x + bar.width * 3 / 4, bar.y + bar.height / 2);
+    tap(slider, bar.x + bar.width * 3 / 4, bar.y + bar.height / 2);
     const int raised = slider.value;
     const auto safe = UITheme::getInstance().getScreenSafeArea(slider.renderer, false, false);
-    tap(safe.x + safe.width / 8, layout.stepsY + 28);
+    tap(slider, safe.x + safe.width / 8, layout.stepsY + 28);
     const bool ok = raised > original && slider.value == raised - slider.largeStep;
     slider.value = original;
     return ok;
@@ -1538,6 +1616,208 @@ struct ReaderDrawerLayoutSmokeTest {
   }
 #endif
 #if CROSSINK_APP_CAP_TOUCH
+  template <typename Capture>
+  static bool verifyFrontlightChapterWrap(RenderLock& lock, const Capture& capture) {
+    const auto savedOrientation = renderer.getOrientation();
+    const auto savedTheme = SETTINGS.uiTheme;
+    const auto savedScale = SETTINGS.uiScale;
+    unsigned cases = 0;
+    unsigned wrapped = 0;
+    for (uint8_t theme = 0; theme < CrossPointSettings::UI_THEME_COUNT; ++theme) {
+      SETTINGS.uiTheme = theme;
+      UITheme::getInstance().reload();
+      for (uint8_t scale = 0; scale < CrossPointSettings::UI_SCALE_COUNT; ++scale) {
+        SETTINGS.uiScale = scale;
+        for (unsigned rotation = 0; rotation < 4; ++rotation) {
+          for (bool details : {false, true}) {
+            for (int kind = 0; kind < 6; ++kind) {
+              renderer.setOrientation(static_cast<GfxRenderer::Orientation>(rotation));
+              const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+              const int font = renderer.filenameFontId(details ? uiScaleSpec().bodyFontId : UI_10_FONT_ID);
+              const auto target = makeUiTarget(renderer);
+              const int padding =
+                  details ? uiThemeTokens(target).spaceLg * 2 : UITheme::getInstance().getMetrics().contentSidePadding;
+              const int width = safe.width - padding * 2;
+              std::string chapter;
+              if (kind == 1) chapter = "Chapter 1";
+              std::string chapterParent;
+              if (kind == 2 || kind == 3 || kind == 5) {
+                chapter = kind == 3 ? "MMMM" : "Chapter Three";
+                while (renderer.getTextWidth(font, chapter.c_str()) <= (kind == 5 ? width * 3 : width)) {
+                  chapter += kind == 3 ? "MMMM" : " another word";
+                }
+              }
+              if (kind == 4) {
+                chapter = "Chapter One";
+                chapterParent = "Part One";
+                while (renderer.getTextWidth(font, (chapterParent + " → " + chapter).c_str()) <= width) {
+                  chapterParent += " another word";
+                }
+              }
+              FrontlightPanelContext context;
+              context.activeReaderBook = true;
+              context.showReaderDetails = details;
+              context.bookTitle = "Layout fixture";
+              context.bookDetails.title = context.bookTitle;
+              context.bookDetails.author = "Fixture Author";
+              context.bookDetails.chapter = chapter;
+              context.bookDetails.chapterParent = chapterParent;
+              context.bookDetails.chapterPage = 1;
+              context.bookDetails.chapterPageCount = 10;
+              std::strcpy(context.bookDetails.timeLeft.book, "12h 30m");
+              std::strcpy(context.bookDetails.timeLeft.chapter, "30m");
+              FrontlightPanelActivity panel(renderer, mappedInputManager, std::move(context));
+              if (panel.wantsNativeGrayFrame()) {
+                LOG_ERR("SMOKE", "Reader-backed frontlight drawer requested the native UI waveform");
+                return false;
+              }
+              FrontlightPanelActivity homePanel(renderer, mappedInputManager);
+              if (!homePanel.wantsNativeGrayFrame()) {
+                LOG_ERR("SMOKE", "Home frontlight drawer lost the native UI waveform");
+                return false;
+              }
+              panel.onEnter();
+              panel.render(std::move(lock));
+              const auto& lines = panel.simulatorChapterLines();
+              const auto handle = panel.simulatorHandleRect();
+              const bool portrait = rotation % 2 == 0;
+              const bool valid = lines.size() <= 2 && (kind != 0 || lines.empty()) &&
+                                 (kind != 1 || !portrait || (lines.size() == 1 && lines.front() == chapter)) &&
+                                 (kind < 2 || !portrait || lines.size() == 2) &&
+                                 std::all_of(lines.begin(), lines.end(),
+                                             [&](const std::string& line) {
+                                               return renderer.getTextWidth(font, line.c_str()) <= width;
+                                             }) &&
+                                 panel.simulatorContentBottom <= panel.simulatorActionBarTop && handle.height > 0 &&
+                                 handle.bottom() <= safe.y + safe.height;
+              const bool complete =
+                  lines.size() != 2 || (kind == 2   ? lines[0] + " " + lines[1] == chapter
+                                        : kind == 3 ? lines[0] + lines[1] == chapter
+                                        : kind == 4 ? lines[0] + " " + lines[1] == chapterParent + " → " + chapter
+                                        : kind == 5 ? !lines[0].ends_with("…") && lines[1].ends_with("…")
+                                                    : true);
+              if (!valid || !complete) {
+                LOG_ERR("SMOKE",
+                        "Chapter wrap failure theme=%u scale=%u rotation=%u details=%d kind=%d lines=%u "
+                        "content=%d actions=%d handle=%d safe=%d",
+                        theme, scale, rotation, details, kind, static_cast<unsigned>(lines.size()),
+                        panel.simulatorContentBottom, panel.simulatorActionBarTop, handle.bottom(),
+                        safe.y + safe.height);
+                panel.onExit();
+                return false;
+              }
+              if (lines.size() == 2) ++wrapped;
+              if (theme == CrossPointSettings::LYRA && scale == CrossPointSettings::UI_SCALE_LARGE && rotation == 0 &&
+                  !details && kind == 2)
+                capture("frontlight-wrapped-chapter");
+              panel.onExit();
+              ++cases;
+            }
+          }
+        }
+      }
+    }
+    renderer.setOrientation(savedOrientation);
+    SETTINGS.uiTheme = savedTheme;
+    SETTINGS.uiScale = savedScale;
+    UITheme::getInstance().reload();
+    LOG_INF("SMOKE", "Frontlight chapter wrap: %u cases, %u two-line titles", cases, wrapped);
+    return true;
+  }
+
+  static bool verifySettingsTabSwipes(RenderLock& lock) {
+    const auto savedOrientation = renderer.getOrientation();
+    const auto savedTheme = SETTINGS.uiTheme;
+    const auto savedScale = SETTINGS.uiScale;
+    bool valid = true;
+    unsigned cases = 0;
+    for (uint8_t theme = 0; theme < CrossPointSettings::UI_THEME_COUNT; ++theme) {
+      SETTINGS.uiTheme = theme;
+      UITheme::getInstance().reload();
+      for (uint8_t scale = 0; scale < CrossPointSettings::UI_SCALE_COUNT; ++scale) {
+        SETTINGS.uiScale = scale;
+        for (unsigned rotation = 0; rotation < 4; ++rotation) {
+          renderer.setOrientation(static_cast<GfxRenderer::Orientation>(rotation));
+          SettingsActivity editor(renderer, mappedInputManager);
+          editor.onEnter();
+          editor.render(std::move(lock));
+          const int w = renderer.getScreenWidth();
+          const int h = renderer.getScreenHeight();
+          const auto gesture = [&](SettingsActivity& menu, int x1, int y1, int x2, int y2) {
+            mappedInputManager.simulatorInjectTouchDown(x1, y1);
+            menu.loop();
+            mappedInputManager.simulatorClearInputFrame();
+            mappedInputManager.simulatorInjectTouchRelease(x2, y2);
+            menu.loop();
+            mappedInputManager.simulatorClearInputFrame();
+            menu.render(std::move(lock));
+          };
+          const auto swipe = [&](bool left) {
+            gesture(editor, left ? w * 3 / 4 : w / 3, h / 2, w * (left ? 1 : 3) / 4, h / 2);
+          };
+          swipe(false);
+          valid &= editor.selectedCategoryIndex == 0;
+          for (int expected = 1; expected < SettingsActivity::categoryCount; ++expected) {
+            editor.selectedSettingIndex = 1;
+            editor.topIndex = 1;
+            swipe(true);
+            valid &= editor.selectedCategoryIndex == expected && editor.selectedSettingIndex == 0 &&
+                     editor.topIndex == 0 && editor.activeSubmenu == SettingAction::None;
+          }
+          swipe(true);
+          valid &= editor.selectedCategoryIndex == SettingsActivity::categoryCount - 1;
+          for (int expected = SettingsActivity::categoryCount - 2; expected >= 0; --expected) {
+            swipe(false);
+            valid &= editor.selectedCategoryIndex == expected;
+          }
+
+          // A vertical swipe still scrolls (when needed), not switches tabs.
+          editor.enterCategory(2);
+          editor.render(std::move(lock));
+          const int expectedTop = scrollListBy(0, editor.visibleRows, editor.visibleRows, editor.settingsCount);
+          gesture(editor, w / 2, h * 3 / 4, w / 2, h / 4);
+          valid &= editor.selectedCategoryIndex == 2 && editor.topIndex == expectedTop;
+          // A left-edge Back gesture remains Back, even though it moves right.
+          editor.openSubmenu(SettingAction::ControlsTapsGestures);
+          editor.render(std::move(lock));
+          gesture(editor, w / 16, h / 2, w * 3 / 4, h / 2);
+          valid &= editor.selectedCategoryIndex == 2 && editor.activeSubmenu == SettingAction::None;
+          editor.openSubmenu(SettingAction::ControlsTapsGestures);
+          editor.render(std::move(lock));
+          swipe(true);
+          valid &= editor.selectedCategoryIndex == 3 && editor.activeSubmenu == SettingAction::None;
+          bool popupSelected = false;
+          const char* const options[] = {"One", "Two"};
+          editor.optionPopup.show("Test options", options, 2, 0, [&](int) { popupSelected = true; });
+          editor.render(std::move(lock));
+          swipe(false);
+          valid &= editor.selectedCategoryIndex == 3 && editor.optionPopup.isActive() && !popupSelected;
+          editor.optionPopup.clear();
+          editor.onExit();
+
+          renderer.setOrientation(static_cast<GfxRenderer::Orientation>(rotation));
+          SettingsActivity files(renderer, mappedInputManager, false, true, SettingsActivity::View::FileBrowser);
+          files.onEnter();
+          files.render(std::move(lock));
+          gesture(files, w * 3 / 4, h / 2, w / 4, h / 2);
+          valid &= files.selectedCategoryIndex == 3 && files.isFileBrowserView();
+          files.onExit();
+          if (!valid) {
+            LOG_ERR("SMOKE", "Settings swipe failed: theme=%u scale=%u rotation=%u", theme, scale, rotation);
+            return false;
+          }
+          ++cases;
+        }
+      }
+    }
+    renderer.setOrientation(savedOrientation);
+    SETTINGS.uiTheme = savedTheme;
+    SETTINGS.uiScale = savedScale;
+    UITheme::getInstance().reload();
+    LOG_INF("SMOKE", "Settings category swipe matrix: %u cases passed", cases);
+    return valid;
+  }
+
   template <typename Capture>
   static bool verifySettingsBackZones(RenderLock& lock, const Capture& capture) {
     const auto savedOrientation = renderer.getOrientation();
@@ -2777,6 +3057,22 @@ struct DictionaryPagingSmokeTest {
       SETTINGS.shortPwrBtn = C::PAGE_TURN;
       SETTINGS.longPwrBtn = C::SLEEP;
       dictionary->render(std::move(lock));
+#if CROSSINK_APP_CAP_TOUCH
+      if (mappedInputManager.hasTouchHardware() && modal) {
+        const Rect header = dictionary->definitionHeaderRect();
+        const Rect close = dictionary->closeButtonRect();
+        const int inset = UITheme::getInstance().getMetrics().optionPopupInnerPadding;
+        const auto& icon = uiLucideIcon(icon_close_32, std::min(close.width, close.height));
+        if (close.x + close.width != dictionary->modalX_ + dictionary->modalWidth_ - inset ||
+            close.y < dictionary->modalY_ + inset || close.y + close.height > header.y + header.height ||
+            close.width != device_ui::pixels(48) || icon.w != device_ui::pixels(32) ||
+            !renderer.isPixelBlack(close.x + close.width / 2, close.y + close.height / 2)) {
+          LOG_ERR("SMOKE", "Dictionary close control is not padded and scaled: x=%d y=%d size=%d icon=%d", close.x,
+                  close.y, close.width, icon.w);
+          return false;
+        }
+      }
+#endif
       capture(modal ? "dictionary-modal-page-1" : "dictionary-page-1");
       releasePower();
       if (!checkPage(1)) return false;
@@ -2899,6 +3195,63 @@ struct ScreenCalibrationSmokeTest {
     }
     return true;
   }
+  // Realistic short and long books on the panel's own insets, for Home and Sleep.
+  static bool tallDashboard(const StatusBarFeatureSmokeTest::Capture& capture, const ScreenInsets& insets) {
+    SETTINGS.uiTheme = CrossPointSettings::DASHBOARD;
+    UITheme::getInstance().reload();
+    renderer.setOrientation(GfxRenderer::Portrait);
+    renderer.setViewableInsets(insets);
+    BookReadingStats stats{};
+    stats.sessionCount = 14;
+    stats.totalReadingSeconds = 24120;
+    stats.totalPagesTurned = 412;
+    stats.estimatedTimeLeftSeconds = 31980;
+    GlobalReadingStats global{};
+    global.timeOfDaySeconds[static_cast<size_t>(ReadingTimeBucket::Evening)] = 3600;
+    DashboardTheme dashboard;
+    const auto cover = DashboardTheme::getHomeCoverRect(renderer);
+    bool valid = true;
+    for (const bool longText : {false, true}) {
+      RecentBook book;
+      book.path = "/books/tall-dashboard.epub";
+      book.title = longText ? "The Salt Road and Other Journeys Along the Coast" : "The Salt Road";
+      book.author = "M. Hale";
+      const char* chapter =
+          longText ? "Chapter 12: The Lower Harbor at the End of Winter" : "Chapter 12: The Lower Harbor";
+      const std::string suffix = longText ? "-long" : "-short";
+      for (const bool tracking : {true, false}) {
+        SETTINGS.trackReadingStats = tracking;
+        renderer.clearScreen();
+        bool rendered = false, stored = false, restored = false;
+        GUI.drawRecentBookCover(
+            renderer, CalibratedThemeLayout::homeTile(renderer), {book}, 0, rendered, stored, restored,
+            [] { return false; }, &stats, 43.0f, &global, chapter);
+        // Find the filled part of the bar inside its round end, then check that the rest is the unfilled dither.
+        const int filledX = cover.x + device_ui::pixels(8);
+        int barY = -1;
+        for (int y = cover.y + cover.height + 4; barY < 0 && y < cover.y + cover.height + device_ui::pixels(80); ++y) {
+          int filled = 0;
+          for (int x = filledX; x < filledX + 100; ++x) filled += renderer.isPixelBlack(x, y);
+          if (filled == 100) barY = y;
+        }
+        int unfilled = 0;
+        const int unfilledX = cover.x + device_ui::pixels(240);
+        for (int y = barY; barY >= 0 && y < barY + 4; ++y) {
+          for (int x = unfilledX; x < unfilledX + 60; ++x) unfilled += renderer.isPixelBlack(x, y);
+        }
+        valid &= barY >= 0 && unfilled > 0 && unfilled < 4 * 60;
+        capture("tall-dashboard-home" + suffix + (tracking ? "" : "-untracked"));
+      }
+      SETTINGS.trackReadingStats = true;
+      for (const bool inverted : {false, true}) {
+        dashboard.drawSleepScreen(renderer, book, &stats, &global, 43.0f, chapter, inverted);
+        capture("tall-dashboard-sleep" + suffix + (inverted ? "-inverted" : ""));
+      }
+    }
+    if (!valid) LOG_ERR("SMOKE", "Tall Dashboard progress bar is missing or misplaced");
+    return valid;
+  }
+
   static bool themeArtwork(const StatusBarFeatureSmokeTest::Capture& capture) {
     const auto originalInsets = renderer.getViewableInsets();
     const auto originalOrientation = renderer.getOrientation();
@@ -2976,7 +3329,9 @@ struct ScreenCalibrationSmokeTest {
                   renderer, Rect{safe.x, top, safe.width, metrics.homeCoverTileHeight},
                   empty ? std::vector<RecentBook>{} : std::vector<RecentBook>{book}, 0, rendered, stored, restored,
                   [] { return false; }, &stats, 42.0f, &global, "A long chapter title that must stay above the footer");
-              valid &= check(empty ? "empty-home" : "home", false, true);
+              // Touch devices leave the hint strip empty, so the tall Dashboard uses it.
+              const bool usesHintStrip = gpio.hasTouch() && theme == CrossPointSettings::DASHBOARD;
+              valid &= check(empty ? "empty-home" : "home", false, !usesHintStrip);
               if (coverMode == 1) valid &= coverPixels(homeCover);
               uint64_t hash = 1469598103934665603ull;
               for (size_t i = 0; i < renderer.getBufferSize(); ++i)
@@ -3057,6 +3412,7 @@ struct ScreenCalibrationSmokeTest {
         valid = false;
       }
     }
+    if (gpio.hasTouch()) valid &= tallDashboard(capture, originalInsets);
     SETTINGS.uiTheme = originalTheme;
     SETTINGS.trackReadingStats = originalTracking;
     UITheme::getInstance().reload();
@@ -3073,6 +3429,40 @@ struct ScreenCalibrationSmokeTest {
                        bitmap.getWidth() <= cover.width && bitmap.getHeight() <= cover.height &&
                        (bitmap.getWidth() == cover.width || bitmap.getHeight() == cover.height);
     file.close();
+    return valid;
+  }
+
+  static bool dashboardChapterOnEntry() {
+    const char* path = std::getenv("CROSSINK_SIMULATOR_SMOKE_BOOK");
+    const auto originalTheme = SETTINGS.uiTheme;
+    bool valid = true;
+    // Use the real book metadata and progress files, and let each Home entry
+    // read them independently. No drawer interaction is needed to show a title.
+    for (int spine : {0, 1}) {
+      std::string expected;
+      {
+        Epub epub(path, "/.crosspoint");
+        if (!epub.load(true, true, Epub::XLocationLoadMode::Skip) || epub.getSpineItemsCount() <= spine) return false;
+        const int toc = epub.getTocIndexForSpineIndex(spine);
+        if (toc < 0 || toc >= epub.getTocItemsCount()) return false;
+        expected = epub.getTocItem(toc).title;
+        if (expected.empty() || !EpubReaderUtils::saveProgress(epub, spine, 0, 4)) return false;
+        RECENT_BOOKS.addOrUpdateBook(path, epub.getTitle(), epub.getAuthor(), epub.getThumbBmpPath());
+      }
+      for (const auto theme : {CrossPointSettings::DASHBOARD, CrossPointSettings::MINIMAL}) {
+        SETTINGS.uiTheme = theme;
+        UITheme::getInstance().reload();
+        HomeActivity home(renderer, mappedInputManager, HomeMenuItem::NONE, HalDisplay::FAST_REFRESH, path);
+        home.onEnter();
+        valid &= home.getCurrentBookPath() == path &&
+                 (theme == CrossPointSettings::DASHBOARD ? home.currentBookChapterTitle == expected
+                                                         : home.currentBookChapterTitle.empty());
+        home.onExit();
+      }
+    }
+    SETTINGS.uiTheme = originalTheme;
+    UITheme::getInstance().reload();
+    if (!valid) LOG_ERR("SMOKE", "Dashboard Home entry failed to show the saved chapter");
     return valid;
   }
 
@@ -5224,6 +5614,79 @@ class SimulatorSmokeTest {
     std::fclose(image);
   }
 
+#if CROSSINK_APP_DEVICE_METALIO_PLUS
+  static void verifyMetalioSettingsTabs() {
+    JsonDocument original;
+    SETTINGS.toJson(original);
+    const auto orientation = renderer.getOrientation();
+    const auto code = std::string(I18N.getCode());
+    int taps = 0;
+    for (uint8_t theme = 0; theme < CrossPointSettings::UI_THEME_COUNT; ++theme) {
+      SETTINGS.uiTheme = theme;
+      UITheme::getInstance().reload();
+      for (uint8_t scale = 0; scale < CrossPointSettings::UI_SCALE_COUNT; ++scale) {
+        SETTINGS.uiScale = scale;
+        for (const auto rotation : {GfxRenderer::Portrait, GfxRenderer::LandscapeClockwise,
+                                    GfxRenderer::PortraitInverted, GfxRenderer::LandscapeCounterClockwise}) {
+          renderer.setOrientation(rotation);
+          SETTINGS.orientation = static_cast<uint8_t>(rotation);
+          RenderLock lock;
+          SettingsActivity settings(renderer, mappedInputManager);
+          settings.onEnter();
+          settings.render(std::move(lock));
+          const int font = settings.simulatorSettingsTabFontId();
+          if (scale == CrossPointSettings::UI_SCALE_SMALL && font != UI_10_FONT_ID)
+            fail("Metalio Small Settings category font changed");
+          if (scale == CrossPointSettings::UI_SCALE_LARGE && !settings.simulatorSettingsTabLabelsFit())
+            fail("Metalio Settings categories do not fit: lang=%s theme=%u rotation=%u", code.c_str(), theme,
+                 unsigned(rotation));
+          if (scale == CrossPointSettings::UI_SCALE_LARGE && code == "EN" && font != UI_12_FONT_ID)
+            fail("Metalio Large English categories did not use native 18 pt face: theme=%u rotation=%u font=%d", theme,
+                 unsigned(rotation), font);
+          LOG_INF("SMOKE", "Metalio Settings tabs lang=%s scale=%u theme=%u rotation=%u font=%d", code.c_str(), scale,
+                  theme, unsigned(rotation), font);
+          captureStatusBarScreen(("metalio-settings-tabs-" + code + "-theme-" + std::to_string(theme) + "-scale-" +
+                                  std::to_string(scale) + "-rotation-" + std::to_string(rotation))
+                                     .c_str());
+          // Exercise all corners of each published region, not just the label.
+          // Walk the four tabs at each point so every tap after the initial
+          // one must actually change category (even when System resizes rail).
+          for (int point = 0; point < 5; ++point) {
+            for (int category = 0; category < 4; ++category) {
+              const auto rect = settings.simulatorSettingsTabRect(category);
+              if (rect.width <= 0 || rect.height <= 0) fail("Metalio Settings category has no touch target");
+              if (scale == CrossPointSettings::UI_SCALE_LARGE &&
+                  (rotation == GfxRenderer::Portrait || rotation == GfxRenderer::PortraitInverted) && rect.height < 77)
+                fail("Metalio Large category band lacks vertical breathing room");
+              const int x = point == 0 ? rect.x + rect.width / 2 : point == 1 || point == 3 ? rect.x : rect.right() - 1;
+              const int y = point == 0 ? rect.y + rect.height / 2 : point <= 2 ? rect.y : rect.bottom() - 1;
+              if (!settings.simulatorSettingsTabPointSafe(x, y, category))
+                fail("Metalio tab target overlaps Back/row: tab=%d point=%d theme=%u scale=%u rotation=%u xy=%d,%d",
+                     category, point, theme, scale, unsigned(rotation), x, y);
+              mappedInputManager.simulatorInjectTouchDown(x, y);
+              settings.loop();
+              mappedInputManager.simulatorClearInputFrame();
+              mappedInputManager.simulatorInjectTouchRelease(x, y);
+              settings.loop();
+              mappedInputManager.simulatorClearInputFrame();
+              settings.render(std::move(lock));
+              if (settings.simulatorCategoryIndex() != category)
+                fail("Edge tap opened wrong Metalio category: tab=%d point=%d theme=%u scale=%u rotation=%u", category,
+                     point, theme, scale, unsigned(rotation));
+              ++taps;
+            }
+          }
+          settings.onExit();
+        }
+      }
+    }
+    SETTINGS.fromJson(original.as<JsonVariantConst>());
+    UITheme::getInstance().reload();
+    renderer.setOrientation(orientation);
+    LOG_INF("SMOKE", "Metalio Settings categories: %d real touch targets verified", taps);
+  }
+#endif
+
 #if CROSSINK_APP_CAP_TOUCH
   static std::pair<int, int> homeCoverTouchPoint(const int coverIndex) {
     RenderLock lock;
@@ -5253,6 +5716,12 @@ class SimulatorSmokeTest {
       mappedInputManager.simulatorClearInputFrame();
     };
     for (int theme = 0; theme < CrossPointSettings::UI_THEME_COUNT; ++theme) {
+      // The preceding theme may have opened a book. Re-establish MRU order so
+      // the same first/second cover fixtures are exercised in every theme.
+      for (const char* path : {secondPath, firstPath}) {
+        RECENT_BOOKS.addOrUpdateBook(path, path == firstPath ? "First book" : "Second book", {}, {},
+                                     RecentBook::CoverState::Missing);
+      }
       SETTINGS.uiTheme = static_cast<uint8_t>(theme);
       UITheme::getInstance().reload();
       activityManager.replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInputManager, HomeMenuItem::NONE,
@@ -5348,6 +5817,37 @@ class SimulatorSmokeTest {
         if (!activityManager.isReaderActivity() || activityManager.getCurrentBookPath() != secondPath)
           fail("Short tap stopped opening the selected Cover Grid book");
       }
+#if CROSSINK_APP_METALIO_TOUCH_ROUTING
+      // A fresh tap after both a modal dismissal and a Reader -> Home
+      // transition must navigate on its first release, never on touch-down.
+      if (!activityManager.isReaderActivity()) {
+        activityManager.requestUpdateAndWait();
+        const auto [coverX, coverY] = homeCoverTouchPoint(0);
+        mappedInputManager.simulatorInjectTouchDown(coverX, coverY);
+        frame();
+        if (!activityManager.isCurrentActivityNamed("Home"))
+          fail("Home opened a book before release in theme %d", theme);
+        mappedInputManager.simulatorInjectTouchRelease(coverX, coverY);
+        frame();
+        if (!activityManager.isReaderActivity())
+          fail("First tap after Home menu dismissal was lost in theme %d", theme);
+      }
+      activityManager.goHome();
+      frame();
+      activityManager.requestUpdateAndWait();
+      const auto [coverX, coverY] = homeCoverTouchPoint(0);
+      mappedInputManager.simulatorInjectTouchDown(coverX, coverY);
+      frame();
+      if (!activityManager.isCurrentActivityNamed("Home")) fail("Home opened a book before release in theme %d", theme);
+      mappedInputManager.simulatorInjectTouchRelease(coverX, coverY);
+      frame();
+      if (!activityManager.isReaderActivity()) fail("First tap after exiting the reader was lost in theme %d", theme);
+      // Flush reader exit / MRU metadata before the next theme restores its
+      // original fixture titles.
+      activityManager.goHome();
+      frame();
+      activityManager.requestUpdateAndWait();
+#endif
     }
     LOG_INF("SMOKE", "Simulator smoke test passed: Home cover menus in all eight themes");
     std::_Exit(0);
@@ -5387,6 +5887,33 @@ class SimulatorSmokeTest {
                                   (calibrated ? "-calibrated" : ""))
                                      .c_str());
           autoTurn.onExit();
+#if CROSSINK_APP_CAP_TOUCH
+          if (input.hasTouchHardware()) {
+            IntervalSelectionActivity picker(renderer, input, "MarginLayout", StrId::STR_TOP_BOTTOM, 20, 5, 150, 1, 5,
+                                             StrId::STR_NONE_OPT, false, false, false, false, StrId::STR_NONE_OPT,
+                                             false, true, nullptr, 5, true);
+            picker.onEnter();
+            picker.render(std::move(lock));
+            if (!SliderOrientationSmokeTest::checkPicker(picker)) fail("Reader settings step corner missed");
+            picker.onExit();
+            EpubReaderDrawerActivity drawer(renderer, input, {}, nullptr, 0.0f, 0, 0, false, false, false, false, false,
+                                            false, false, false, true, true, 0, 0, 5, false);
+            drawer.onEnter();
+            for (const auto pane : {ReaderDrawerPane::Spacing, ReaderDrawerPane::Margins,
+                                    ReaderDrawerPane::CharacterSpacing, ReaderDrawerPane::AutoPageTurn}) {
+              SliderOrientationSmokeTest::open(drawer, pane, 0);
+              drawer.render(std::move(lock));
+              if (!SliderOrientationSmokeTest::checkDrawer(drawer))
+                fail("Reader touch targets overlap or are missing (pane=%d orientation=%d scale=%d calibrated=%d)",
+                     static_cast<int>(pane), orientation, scale, calibrated);
+              if (!calibrated && orientation == GfxRenderer::Portrait)
+                captureStatusBarScreen(
+                    ("reader-slider-" + std::to_string(static_cast<int>(pane)) + "-scale-" + std::to_string(scale))
+                        .c_str());
+            }
+            drawer.onExit();
+          }
+#endif
         }
       }
     }
@@ -5404,6 +5931,9 @@ class SimulatorSmokeTest {
     SETTINGS.menuNavigation = CrossPointSettings::MENU_NAV_DIRECTIONAL;
     SETTINGS.sideButtonOrientationAware = 1;
     SETTINGS.frontButtonOrientationAware = CrossPointSettings::FRONT_ORIENTATION_AWARE_NAV_BUTTONS;
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+    int continuationTaps = 0;
+#endif
     for (uint8_t t = 0; t < CrossPointSettings::UI_THEME_COUNT; ++t) {
       SETTINGS.uiTheme = t;
       UITheme::getInstance().reload();
@@ -5451,9 +5981,117 @@ class SimulatorSmokeTest {
           if (!reader.simulatorLastPageTurnRowVisible() || !reader.simulatorPageTurnHelpFits())
             fail("Reader Page Turn Directions last row not visible after scrolling");
           reader.onExit();
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+          {
+            for (const auto action : {SettingAction::ControlsTapsGestures, SettingAction::ControlsTwoFingerSwipe}) {
+              const std::string suffix = action == SettingAction::ControlsTapsGestures ? "taps" : "swipe";
+              const auto swipe = [&](Activity& menu, const bool up) {
+                const int x = renderer.getScreenWidth() * 3 / 4;
+                const int startY = renderer.getScreenHeight() * (up ? 3 : 1) / 4;
+                const int endY = renderer.getScreenHeight() * (up ? 1 : 3) / 4;
+                mappedInputManager.simulatorInjectTouchDown(x, startY);
+                menu.loop();
+                mappedInputManager.simulatorClearInputFrame();
+                mappedInputManager.simulatorInjectTouchRelease(x, endY);
+                menu.loop();
+                mappedInputManager.simulatorClearInputFrame();
+                menu.render(std::move(lock));
+              };
+              // Test the real touch hit target rather than calling the guide
+              // action directly; the continuation can be a clipped preview.
+              const auto tapContinuation = [&](auto& menu, const std::string& name) {
+                const auto rect = menu.simulatorMetalioGestureContinuationRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                if (t == theme) captureStatusBarScreen(name.c_str());
+                const int x = rect.x + rect.width / 2;
+                const int y = rect.y + rect.height / 2;
+                mappedInputManager.simulatorInjectTouchDown(x, y);
+                menu.loop();
+                mappedInputManager.simulatorClearInputFrame();
+                mappedInputManager.simulatorInjectTouchRelease(x, y);
+                menu.loop();
+                mappedInputManager.simulatorClearInputFrame();
+                menu.render(std::move(lock));
+                if (!menu.simulatorMetalioGestureFooterPage() || !menu.simulatorMetalioGestureGuideFits())
+                  fail("Metalio gesture guide continuation tap did not open the full guide");
+                ++continuationTaps;
+                swipe(menu, false);
+                if (menu.simulatorMetalioGestureFooterPage()) fail("Cannot return from the guide continuation");
+              };
+              renderer.setOrientation(rotation);
+              SettingsActivity guideGlobal(renderer, mappedInputManager);
+              guideGlobal.onEnter();
+              guideGlobal.simulatorOpenMetalioGestureGuide(action);
+              guideGlobal.render(std::move(lock));
+              if (t == theme)
+                captureStatusBarScreen(("metalio-guide-initial-global-" + suffix + "-" + std::to_string(rotation) +
+                                        "-scale-" + std::to_string(scale))
+                                           .c_str());
+              tapContinuation(guideGlobal, "metalio-guide-more-global-" + suffix + "-" + std::to_string(rotation) +
+                                               "-scale-" + std::to_string(scale));
+              for (int i = 0; i < 16 && !guideGlobal.simulatorMetalioGestureGuideFits(); ++i) {
+                mappedInputManager.simulatorInjectRelease(
+                    mappedInputManager.menuButton(MappedInputManager::Button::Down));
+                guideGlobal.loop();
+                mappedInputManager.simulatorClearInputFrame();
+                guideGlobal.render(std::move(lock));
+              }
+              if (!guideGlobal.simulatorMetalioGestureGuideFits()) fail("Metalio global gesture guide clipped");
+              if (guideGlobal.simulatorMetalioGestureFooterPage()) {
+                swipe(guideGlobal, false);
+                if (guideGlobal.simulatorMetalioGestureFooterPage())
+                  fail("Cannot swipe back from Metalio gesture guide");
+                tapContinuation(guideGlobal, "metalio-guide-more-global-" + suffix + "-" + std::to_string(rotation) +
+                                                 "-scale-" + std::to_string(scale));
+                for (int i = 0; i < 16 && !guideGlobal.simulatorMetalioGestureGuideFits(); ++i)
+                  swipe(guideGlobal, true);
+                if (!guideGlobal.simulatorMetalioGestureGuideFits()) fail("Cannot swipe to Metalio gesture guide");
+              }
+              if (t == theme && scale == CrossPointSettings::UI_SCALE_LARGE)
+                captureStatusBarScreen(("metalio-guide-global-" + suffix + "-" + std::to_string(rotation)).c_str());
+              guideGlobal.onExit();
+              renderer.setOrientation(rotation);
+              ControlsOptionsActivity guideReader(renderer, mappedInputManager);
+              guideReader.onEnter();
+              guideReader.simulatorOpenMetalioGestureGuide(action);
+              guideReader.render(std::move(lock));
+              if (t == theme)
+                captureStatusBarScreen(("metalio-guide-initial-reader-" + suffix + "-" + std::to_string(rotation) +
+                                        "-scale-" + std::to_string(scale))
+                                           .c_str());
+              tapContinuation(guideReader, "metalio-guide-more-reader-" + suffix + "-" + std::to_string(rotation) +
+                                               "-scale-" + std::to_string(scale));
+              for (int i = 0; i < 16 && !guideReader.simulatorMetalioGestureGuideFits(); ++i) {
+                mappedInputManager.simulatorInjectRelease(
+                    mappedInputManager.menuButton(MappedInputManager::Button::Down));
+                guideReader.loop();
+                mappedInputManager.simulatorClearInputFrame();
+                guideReader.render(std::move(lock));
+              }
+              if (!guideReader.simulatorMetalioGestureGuideFits()) fail("Metalio reader gesture guide clipped");
+              if (guideReader.simulatorMetalioGestureFooterPage()) {
+                swipe(guideReader, false);
+                if (guideReader.simulatorMetalioGestureFooterPage())
+                  fail("Cannot swipe back from Metalio gesture guide");
+                tapContinuation(guideReader, "metalio-guide-more-reader-" + suffix + "-" + std::to_string(rotation) +
+                                                 "-scale-" + std::to_string(scale));
+                for (int i = 0; i < 16 && !guideReader.simulatorMetalioGestureGuideFits(); ++i)
+                  swipe(guideReader, true);
+                if (!guideReader.simulatorMetalioGestureGuideFits()) fail("Cannot swipe to Metalio gesture guide");
+              }
+              if (t == theme && scale == CrossPointSettings::UI_SCALE_LARGE)
+                captureStatusBarScreen(("metalio-guide-reader-" + suffix + "-" + std::to_string(rotation)).c_str());
+              guideReader.onExit();
+            }
+          }
+#endif
         }
       }
     }
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+    if (!continuationTaps) fail("Metalio gesture guide continuation never appeared");
+    LOG_INF("SMOKE", "Metalio gesture guide continuation: %d real touch targets opened full guide", continuationTaps);
+#endif
     SETTINGS.fromJson(original.as<JsonVariantConst>());
     UITheme::getInstance().reload();
     renderer.setOrientation(orientation);
@@ -8433,6 +9071,51 @@ class SimulatorSmokeTest {
     RenderLock lock;
     const auto capture = [&](const std::string& name) { captureStatusBarScreen(name.c_str()); };
     const char* longTitle = "Les paramètres globaux très longs avec descendantes gypsy jumping";
+    if (device_ui::scaled && mappedInputManager.hasTouchHardware()) {
+      // The preparing and connected USB screens both hide the Back control.
+      // Their divider must nevertheless use the same expanded touch header.
+      const auto savedTheme = SETTINGS.uiTheme;
+      const auto savedScale = SETTINGS.uiScale;
+      SETTINGS.uiTheme = CrossPointSettings::MINIMAL;
+      SETTINGS.uiScale = CrossPointSettings::UI_SCALE_LARGE;
+      UITheme::getInstance().reload();
+      for (const auto orientation : {GfxRenderer::Portrait, GfxRenderer::LandscapeClockwise}) {
+        renderer.setOrientation(orientation);
+        for (const uint8_t size : {0, 2}) {
+          SETTINGS.displayStatusBarTextSize = size;
+          const auto header = TouchHeaderBackButton::compactHeaderRect(renderer);
+          const auto& metrics = UITheme::getInstance().getMetrics();
+          auto usb = std::make_unique<UsbDriveActivity>(renderer, mappedInputManager);
+          usb->render(std::move(lock));
+          int dividerY = -1;
+          for (int y = header.y + header.height - 5; y < header.y + header.height; ++y) {
+            bool solid = true;
+            for (int x = 0; x < renderer.getScreenWidth(); ++x) solid &= renderer.isPixelBlack(x, y);
+            if (solid) {
+              dividerY = y;
+              break;
+            }
+          }
+          if (dividerY < 0) fail("USB Drive divider did not retain its expanded touch header");
+          const int titleX = header.x + metrics.contentSidePadding;
+          const int titleRight = titleX + renderer.getTextWidth(UI_12_FONT_ID, tr(STR_USB_DRIVE), EpdFontFamily::BOLD);
+          int titleBottom = -1;
+          for (int y = header.y + metrics.batteryBarHeight; y < dividerY; ++y) {
+            for (int x = titleX; x < titleRight; ++x) {
+              if (renderer.isPixelBlack(x, y)) titleBottom = y;
+            }
+          }
+          if (titleBottom < 0 || dividerY - titleBottom - 1 < device_ui::pixels(4))
+            fail("USB Drive title too close to divider");
+          capture("usb-drive-header-o-" + std::to_string(orientation) + "-global-" + std::to_string(size));
+        }
+      }
+      SETTINGS.uiTheme = savedTheme;
+      SETTINGS.uiScale = savedScale;
+      SETTINGS.displayStatusBarTextSize = 0;
+      UITheme::getInstance().reload();
+      renderer.setOrientation(originalOrientation);
+    }
     {
       // A frame keeps its sample even if a new poll becomes due between its two bars.
       renderer.setOrientation(GfxRenderer::Portrait);
@@ -11017,6 +11700,7 @@ class SimulatorSmokeTest {
 
   void tickCalibration() {
     if (std::getenv("CROSSINK_SIMULATOR_SMOKE_THEME_CALIBRATION")) {
+      if (!ScreenCalibrationSmokeTest::dashboardChapterOnEntry()) fail("Dashboard chapter-on-entry regression");
       RenderLock lock;
       if (!ScreenCalibrationSmokeTest::themeArtwork(
               [this](const std::string& name) { captureStatusBarScreen(name.c_str()); }))
@@ -13478,6 +14162,20 @@ class SimulatorSmokeTest {
           std::_Exit(0);
         }
 #if CROSSINK_APP_CAP_TOUCH
+        if (std::getenv("CROSSINK_SIMULATOR_SMOKE_FRONTLIGHT_CHAPTER_WRAP")) {
+          RenderLock lock;
+          if (!ReaderDrawerLayoutSmokeTest::verifyFrontlightChapterWrap(
+                  lock, [](const std::string& name) { captureStatusBarScreen(name.c_str()); }))
+            fail("Frontlight chapter wrapping failed");
+          LOG_INF("SMOKE", "Simulator smoke test passed: frontlight chapter wrap");
+          std::_Exit(0);
+        }
+        if (std::getenv("CROSSINK_SIMULATOR_SMOKE_SETTINGS_TAB_SWIPES")) {
+          RenderLock lock;
+          if (!ReaderDrawerLayoutSmokeTest::verifySettingsTabSwipes(lock)) fail("Settings tab swipes failed");
+          LOG_INF("SMOKE", "Simulator smoke test passed: settings tab swipes");
+          std::_Exit(0);
+        }
         if (std::getenv("CROSSINK_SIMULATOR_SMOKE_SETTINGS_BACK")) {
           RenderLock lock;
           const auto capture = [](const std::string& name) { captureStatusBarScreen(name.c_str()); };
@@ -13491,6 +14189,13 @@ class SimulatorSmokeTest {
           LOG_INF("SMOKE", "Simulator smoke test passed: interval layout");
           std::_Exit(0);
         }
+#if CROSSINK_APP_DEVICE_METALIO_PLUS
+        if (std::getenv("CROSSINK_SIMULATOR_SMOKE_SETTINGS_TABS")) {
+          verifyMetalioSettingsTabs();
+          LOG_INF("SMOKE", "Simulator smoke test passed: Metalio Settings categories");
+          std::_Exit(0);
+        }
+#endif
         if (std::getenv("CROSSINK_SIMULATOR_SMOKE_PAGE_TURN_DIRECTIONS")) {
           verifyPageTurnHelpLayout();
           verifyPageTurnDirections();

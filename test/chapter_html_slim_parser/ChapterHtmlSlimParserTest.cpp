@@ -32,10 +32,8 @@
 namespace {
 
 TEST(ParagraphIndentTest, DoesNotInventIndentWithoutSourceCss) {
-  for (const bool extraParagraphSpacing : {false, true}) {
-    ParsedText paragraph(extraParagraphSpacing);
-    EXPECT_EQ(paragraph.resolveFirstLineIndent(true, 480), 0);
-  }
+  ParsedText paragraph;
+  EXPECT_EQ(paragraph.resolveFirstLineIndent(true, 480), 0);
 }
 
 class ChapterHtmlSlimParserTest : public ::testing::TestWithParam<const char*> {
@@ -755,7 +753,7 @@ TEST_F(ChapterHtmlSlimParserTest, InheritsTextIndentFromDivAndKeepsParagraphOver
   ChapterHtmlSlimParser::endElement(&parser, "div");
 }
 
-TEST_F(ChapterHtmlSlimParserTest, BodyIndentRespectsSpacingAndForcedIndentSettings) {
+TEST_F(ChapterHtmlSlimParserTest, BodyIndentIsIndependentOfSpacingAndAutoFillsZero) {
   parser.cssParser->rulesBySelector_[".body-indent"] = CssParser::parseInlineStyle("text-indent: 1.5em");
   parser.cssParser->rulesBySelector_[".plain"] = CssParser::parseInlineStyle("margin: 0");
   parser.cssParser->rulesBySelector_[".zero"] = CssParser::parseInlineStyle("text-indent: 0");
@@ -763,22 +761,47 @@ TEST_F(ChapterHtmlSlimParserTest, BodyIndentRespectsSpacingAndForcedIndentSettin
   ChapterHtmlSlimParser::startElement(&parser, "body", bodyAttributes);
 
   parser.extraParagraphSpacing = true;
-  parser.currentTextBlock = std::make_unique<ParsedText>(true, false);
+  parser.currentTextBlock = std::make_unique<ParsedText>();
   const BlockStyle spacedParagraph = parseParagraph("plain");
   EXPECT_EQ(spacedParagraph.textIndent, 18);
-  EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, parser.viewportWidth), 0);
+  EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, parser.viewportWidth), 18);
 
   parser.extraParagraphSpacing = false;
   const BlockStyle unspacedParagraph = parseParagraph("plain");
   EXPECT_EQ(unspacedParagraph.textIndent, 18);
   EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, parser.viewportWidth), 18);
 
-  parser.forceParagraphIndents = true;
+  parser.paragraphIndentation = 1;
   const BlockStyle forcedZeroParagraph = parseParagraph("zero");
   EXPECT_EQ(forcedZeroParagraph.textIndent, renderer.getFontAscenderSize(0));
   EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, parser.viewportWidth),
             renderer.getFontAscenderSize(0));
 
+  ChapterHtmlSlimParser::endElement(&parser, "body");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, ParagraphIndentationOverridesInheritedWidthsButPreservesHangingIndents) {
+  renderer.spaceAdvance = 6;
+  cssParser.rulesBySelector_[".body-indent"] = CssParser::parseInlineStyle("text-indent: 1.5em");
+  cssParser.rulesBySelector_[".hanging"] = CssParser::parseInlineStyle("text-indent: -1em");
+  cssParser.rulesBySelector_[".plain"] = CssParser::parseInlineStyle("margin: 0");
+  const XML_Char* body[] = {"class", "body-indent", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "body", body);
+  parser.paragraphIndentation = 1;
+  EXPECT_EQ(parseParagraph("plain").textIndent, 18);
+  for (uint8_t spaces = 0; spaces <= 5; ++spaces) {
+    parser.paragraphIndentation = 2 + spaces;
+    EXPECT_EQ(parseParagraph("plain").textIndent, spaces * 6);
+    EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(false, 480), 0);
+    EXPECT_EQ(parseParagraph("hanging").textIndent, -12);
+  }
+  parser.embeddedStyle = false;
+  parser.wordSpacing = 1;
+  parser.paragraphIndentation = 4;
+  EXPECT_EQ(parseParagraph("plain").textIndent, 32);
+  EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, 32), 0);
+  parser.currentTextBlock->setContinuation(true);
+  EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, 480), 0);
   ChapterHtmlSlimParser::endElement(&parser, "body");
 }
 
@@ -1257,7 +1280,7 @@ TEST_F(ChapterHtmlSlimParserTest, BookStyleAndEmbeddedStylesOffRetainExistingAli
 
 TEST_F(ChapterHtmlSlimParserTest, HonorsPublisherCenterForImageOnlyParagraphWithReaderJustification) {
   parser.paragraphAlignment = static_cast<uint8_t>(CssTextAlign::Justify);
-  parser.forceParagraphIndents = true;
+  parser.paragraphIndentation = 1;
   cssParser.rulesBySelector_[".MsoNormalCxSpFirst"] = CssParser::parseInlineStyle(
       "display: block; font-size: 1.33333em; margin: 0; text-align: center; text-indent: 0");
   cssParser.rulesBySelector_[".calibre9"] = CssParser::parseInlineStyle("width: 27; height: 25");
@@ -1848,7 +1871,7 @@ TEST_F(ChapterHtmlSlimParserTest, HiddenElementsSuppressContentAndResumeVisibleT
 
 TEST_F(ChapterHtmlSlimParserTest, StablePageOffsetsCollapseClusteredWhitespace) {
   parser.trackReferenceCharacters = true;
-  parser.currentTextBlock = std::make_unique<ParsedText>(false, false, false, false, false, 0, BlockStyle{}, true);
+  parser.currentTextBlock = std::make_unique<ParsedText>(false, false, false, 0, BlockStyle{}, true);
 
   constexpr char text[] = "  Alpha     Beta ";
   ChapterHtmlSlimParser::characterData(&parser, text, sizeof(text) - 1);
@@ -1863,7 +1886,7 @@ TEST_F(ChapterHtmlSlimParserTest, StablePageOffsetsCollapseClusteredWhitespace) 
 
 TEST_F(ChapterHtmlSlimParserTest, StablePageOffsetsResumeAfterNestedExcludedMarkup) {
   parser.trackReferenceCharacters = true;
-  parser.currentTextBlock = std::make_unique<ParsedText>(false, false, false, false, false, 0, BlockStyle{}, true);
+  parser.currentTextBlock = std::make_unique<ParsedText>(false, false, false, 0, BlockStyle{}, true);
 
   ChapterHtmlSlimParser::startElement(&parser, "html", nullptr);
   ChapterHtmlSlimParser::startElement(&parser, "head", nullptr);
@@ -2150,6 +2173,274 @@ TEST_F(ChapterHtmlSlimParserTest, BodyNormalizationDoesNotAffectEmbeddedStyleOff
   ChapterHtmlSlimParser::startElement(&parser, "body", body);
   EXPECT_EQ(parser.currentTextBlock->getBlockStyle().fontSize, 20);
   EXPECT_EQ(parser.effectiveInlineFontSize, 0);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, SmallMainTextUsesReaderSizeAndKeepsPublisherProportions) {
+  // font-size: small (0.889) used to draw a 10 pt choice at 9 pt.
+  const auto scale = static_cast<uint16_t>(0.889f * 256.0f + 0.5f);
+  parser.setBodyTextScale(scale);
+  const XML_Char* prose[] = {"style", "font-size: small", nullptr};
+  const XML_Char* note[] = {"style", "font-size: x-small", nullptr};
+  const XML_Char* inlineNote[] = {"style", "font-size: 80%", nullptr};
+  for (uint8_t points = 8; points <= 22; ++points) {
+    renderer.scalableBaseSize = points;
+    ChapterHtmlSlimParser::startElement(&parser, "p", prose);
+    EXPECT_EQ(parser.currentTextBlock->getBlockStyle().fontSize, points);
+    ChapterHtmlSlimParser::endElement(&parser, "p");
+  }
+  renderer.scalableBaseSize = 20;
+  ChapterHtmlSlimParser::startElement(&parser, "p", note);
+  EXPECT_EQ(parser.currentTextBlock->getBlockStyle().fontSize, 17);
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+  ChapterHtmlSlimParser::startElement(&parser, "p", prose);
+  ChapterHtmlSlimParser::startElement(&parser, "span", inlineNote);
+  EXPECT_EQ(parser.effectiveInlineFontSize, 16);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+  ChapterHtmlSlimParser::startElement(&parser, "span", prose);
+  EXPECT_EQ(parser.effectiveInlineFontSize, 20);
+  ChapterHtmlSlimParser::endElement(&parser, "span");
+}
+
+struct BodyTextSizeTest : ChapterHtmlSlimParserTest {
+  const std::string longText = std::string(900, 'x');
+  const std::string shortText = std::string(200, 'y');
+
+  EpubBodyTextSize measure(const std::string& body, const std::string& htmlStyle = "") {
+    const std::string html =
+        "<html style='" + htmlStyle + "'><head><title>T</title></head><body>" + body + "</body></html>";
+    EpubBodyTextSize size;
+    EXPECT_TRUE(ChapterHtmlSlimParser::measureBodyText(html, cssParser, size));
+    return size;
+  }
+
+  void restart(const uint8_t points, const uint16_t scale) {
+    parser.currentTextBlock = std::make_unique<ParsedText>(false);
+    parser.inlineStyleCount_ = 0;
+    parser.blockStyleCount_ = 1;
+    parser.depth = 0;
+    parser.rootFontScale = 256;
+    parser.effectiveInlineFontSize = 0;
+    blockStyles[0] = {};
+    renderer.scalableBaseSize = points;
+    parser.setBodyTextScale(scale);
+  }
+
+  // The size drawn for text inside these nested elements.
+  int drawn(const std::vector<std::pair<const char*, const char*>>& elements) {
+    for (const auto& [tag, style] : elements) {
+      const XML_Char* attributes[] = {"style", style, nullptr};
+      ChapterHtmlSlimParser::startElement(&parser, tag, attributes);
+    }
+    const int inlineSize = parser.effectiveInlineFontSize;
+    return inlineSize ? inlineSize : parser.currentTextBlock->getBlockStyle().fontSize;
+  }
+};
+
+TEST_F(BodyTextSizeTest, ConflictingChaptersNeedAgreement) {
+  BodyTextSamples samples;
+  EXPECT_EQ(samples.result(), 256);
+  samples.add(230, 55);
+  samples.add(220, 1100);
+  EXPECT_EQ(samples.result(), 220);
+  samples.add(244, 1000);
+  EXPECT_EQ(samples.result(), 256);
+  EXPECT_FALSE(samples.settled());
+  auto agreed = samples;
+  agreed.add(220, 1200);
+  EXPECT_TRUE(agreed.settled());
+  EXPECT_EQ(agreed.result(), 220);
+  samples.add(280, 1200);
+  EXPECT_EQ(samples.result(), 256);
+}
+
+TEST_F(BodyTextSizeTest, RightAlignedRtlProseCountsInBothModes) {
+  const std::string text = "<p style='font-size:85%'>" + longText + "</p></div>";
+  for (const auto* start :
+       {"<div dir='rtl' style='text-align:right'>", "<div style='direction:rtl;text-align:right'>"}) {
+    auto size = measure(start + text);
+    EXPECT_EQ(size.scales[0], 218);
+    EXPECT_EQ(size.scales[1], 218);
+  }
+  EXPECT_EQ(measure("<div dir='ltr' style='text-align:right'>" + text).bytes[0], 0u);
+}
+
+TEST_F(BodyTextSizeTest, EachModeMeasuresOnlyVisibleText) {
+  cssParser.descendantRules_.push_back({".text", "p", CssParser::parseInlineStyle("display:none"), 257, 0, false});
+  auto size = measure("<div class='text'><p style='font-size:85%'>" + longText + "</p></div><p>" + shortText + "</p>");
+  EXPECT_EQ(size.scales[0], 256);
+  EXPECT_EQ(size.scales[1], 218);
+  EXPECT_LT(size.bytes[0], size.bytes[1]);
+  size = measure("<div style='visibility:hidden'>" + longText + "<p style='visibility:visible;font-size:85%'>" +
+                 shortText + "</p></div>");
+  EXPECT_EQ(size.scales[0], 218);
+  EXPECT_EQ(size.scales[1], 218);
+}
+
+TEST_F(BodyTextSizeTest, NeedsMostOfTheProse) {
+  cssParser.rulesBySelector_[".prose"] = CssParser::parseInlineStyle("font-size: small");
+  const std::string prose = "<p class='prose'>" + longText + "</p>";
+  const std::string plain = "<p>" + longText + "</p>";
+  const std::string note = "<p style='font-size: x-small'>" + shortText + "</p>";
+  EXPECT_EQ(measure("<h1>" + longText + longText + "</h1>" + prose + note).scales[0], 228);
+  EXPECT_EQ(measure(prose + note).bytes[0], 1100u);
+  EXPECT_EQ(measure(plain + note).scales[0], 256);
+  EXPECT_EQ(measure(prose + plain).scales[0], 256);  // No size covers more than half.
+  EXPECT_EQ(measure("<blockquote>" + prose + "</blockquote>" + plain).scales[0], 256);
+  EXPECT_EQ(measure("<div class='prose'>" + longText + "</div>").scales[0], 228);
+  EXPECT_EQ(measure("<p><span class='prose'>" + longText + "</span></p>").scales[0], 228);
+  EXPECT_EQ(measure("<h1>Title</h1>").bytes[0], 0u);
+  // A smaller body rule is already ignored; only what the paragraphs add counts.
+  cssParser.rulesBySelector_["body"] = CssParser::parseInlineStyle("font-size: 90%");
+  EXPECT_EQ(measure(plain).scales[0], 256);
+}
+
+TEST_F(BodyTextSizeTest, SmallerPassagesInANormalBookStaySmaller) {
+  // Some smaller words, some smaller paragraphs, and no size covering half.
+  const std::string words = "<p>" + longText + "<span style='font-size: small'>" + shortText + "</span></p>";
+  const std::string passage = "<p style='font-size: 80%'>" + shortText + "</p>";
+  EXPECT_EQ(measure(words + passage + words).scales[0], 256);
+  std::string mixed;
+  for (const char* size : {"70%", "80%", "90%"}) mixed += "<p style='font-size: " + std::string(size) + "'>x y z</p>";
+  // No majority, even though every size is smaller. Preserve the original proportions.
+  EXPECT_EQ(measure(mixed).scales[0], 256);
+  EXPECT_EQ(measure(mixed + "<p>x y z</p>").scales[0], 256);
+
+  restart(10, 256);
+  EXPECT_EQ(drawn({{"p", ""}}), 10);
+  restart(10, 256);
+  EXPECT_EQ(drawn({{"p", "font-size: 80%"}}), 8);
+  restart(10, 256);
+  EXPECT_EQ(drawn({{"p", ""}, {"span", "font-size: small"}}), 9);
+}
+
+TEST_F(BodyTextSizeTest, EveryUnitGivesTheChosenSize) {
+  for (const char* style : {"font-size: small", "font-size: 85%", "font-size: 0.8em", "font-size: 0.75rem",
+                            "font-size: 13px", "font-size: 10pt"}) {
+    const std::string paragraph = "<p style='" + std::string(style) + "'>" + longText + "</p>";
+    const std::string span = "<p><span style='" + std::string(style) + "'>" + longText + "</span></p>";
+    const auto scale = measure(paragraph).scales[0];
+    EXPECT_LT(scale, 256) << style;
+    EXPECT_EQ(measure(span).scales[0], scale) << style;
+    for (uint8_t points = 8; points <= 22; ++points) {
+      restart(points, scale);
+      EXPECT_EQ(drawn({{"p", style}}), points) << style;
+      restart(points, scale);
+      EXPECT_EQ(drawn({{"p", ""}, {"span", style}}), points) << style;
+    }
+  }
+}
+
+TEST_F(BodyTextSizeTest, SizesOnTransparentWrappersCountOnlyWhereLayoutUsesThem) {
+  const std::string style = "font-size: 85%";
+  const std::string text = "<p>" + longText + "</p>";
+  for (const std::string tag : {"section", "article", "main"}) {
+    EXPECT_EQ(measure("<" + tag + " style='" + style + "'>" + text + "</" + tag + ">").scales[0], 256) << tag;
+    restart(10, 256);
+    EXPECT_EQ(drawn({{tag.c_str(), style.c_str()}, {"p", ""}}), 10) << tag;
+  }
+  const auto scale = measure("<div style='" + style + "'>" + text + "</div>").scales[0];
+  EXPECT_EQ(scale, 218);
+  restart(10, scale);
+  EXPECT_EQ(drawn({{"div", style.c_str()}, {"p", ""}}), 10);
+}
+
+TEST_F(BodyTextSizeTest, RemSizesFollowASmallRootAtEveryReaderSize) {
+  const auto scale = measure("<p style='font-size: 1.4rem'>" + longText + "</p>", "font-size: 62.5%").scales[0];
+  EXPECT_EQ(scale, 224 | EpubBodyTextSize::SMALL_ROOT);
+  // Normal text in the same kind of book was never smaller, but the smallest size
+  // was applied to html first, so every choice below 13 drew at 13.
+  const auto normal = measure("<p style='font-size: 1.6rem'>" + longText + "</p>", "font-size: 62.5%").scales[0];
+  EXPECT_EQ(normal, 256 | EpubBodyTextSize::SMALL_ROOT);
+  for (uint8_t points = 8; points <= 22; ++points) {
+    restart(points, scale);
+    EXPECT_EQ(drawn({{"html", "font-size: 62.5%"}, {"body", ""}, {"p", "font-size: 1.4rem"}}), points);
+    restart(points, normal);
+    EXPECT_EQ(drawn({{"html", "font-size: 62.5%"}, {"body", ""}, {"p", "font-size: 1.6rem"}}), points);
+  }
+}
+
+TEST_F(BodyTextSizeTest, LargerMainTextUsesReaderSizeToo) {
+  const auto check = [this](const char* bodyStyle, const char* style) {
+    cssParser.rulesBySelector_["body"] = CssParser::parseInlineStyle(bodyStyle);
+    const std::string prose = "<p style='" + std::string(style) + "'>" + longText + "</p>";
+    const auto scale = measure(prose).scales[0];
+    EXPECT_GT(scale, 256) << bodyStyle << style;
+    for (uint8_t points = 8; points <= 22; ++points) {
+      restart(points, scale);
+      EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"p", style}}), points) << bodyStyle << style;
+    }
+  };
+  check("", "font-size: 1.2em");
+  check("", "font-size: 14pt");
+  check("font-size: 120%", "");
+  // Layout ignores the smaller body size, which left these paragraphs at 160%.
+  check("font-size: 62.5%", "font-size: 1.6em");
+  cssParser.rulesBySelector_.clear();
+
+  // A heading keeps its proportion, and larger passages in a normal book stay larger.
+  restart(10, measure("<p style='font-size: 1.2em'>" + longText + "</p>").scales[0]);
+  EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"h1", "font-size: 2.4em"}}), 20);
+  const std::string passage = "<p style='font-size: 1.2em'>" + shortText + "</p>";
+  EXPECT_EQ(measure("<p>" + longText + "</p>" + passage).scales[0], 256);
+}
+
+TEST_F(BodyTextSizeTest, DropCapsSpanTheSameLinesInEveryUnit) {
+  const auto lines = [this](const char* rootStyle, const char* style, const char* capStyle) {
+    const auto scale = measure("<p style='" + std::string(style) + "'>" + longText + "</p>", rootStyle).scales[0];
+    restart(10, scale);
+    parser.dropCap = {};
+    EXPECT_EQ(drawn({{"html", rootStyle}, {"body", ""}, {"p", style}}), 10) << style;
+    const XML_Char* cap[] = {"style", capStyle, nullptr};
+    ChapterHtmlSlimParser::startElement(&parser, "span", cap);
+    return static_cast<int>(parser.dropCap.lines);
+  };
+  EXPECT_EQ(lines("", "", "font-size: 3em"), 3);
+  EXPECT_EQ(lines("", "", "font-size: 48px"), 3);
+  EXPECT_EQ(lines("", "font-size: small", "font-size: 3em"), 3);
+  EXPECT_EQ(lines("", "font-size: 1.4em", "font-size: 300%"), 3);
+  EXPECT_EQ(lines("", "font-size: 13px", "font-size: 39px"), 3);
+  EXPECT_EQ(lines("", "font-size: 20px", "font-size: 60px"), 3);
+  EXPECT_EQ(lines("", "font-size: 9pt", "font-size: 27pt"), 3);
+  EXPECT_EQ(lines("font-size: 62.5%", "font-size: 1.6rem", "font-size: 4.8rem"), 3);
+  // Opening words that are the same size or a little larger are not drop caps.
+  EXPECT_EQ(lines("font-size: 62.5%", "font-size: 1.6rem", "font-size: 1.6rem"), 0);
+  EXPECT_EQ(lines("", "font-size: 20px", "font-size: 24px"), 0);
+}
+
+TEST_F(BodyTextSizeTest, SingleLettersAndWordsKeepTheirProportions) {
+  // The main text is drawn at 20, whatever size the book gives it.
+  for (const char* style : {"font-size: small", "font-size: 1.4em", "font-size: 13px"}) {
+    const auto scale = measure("<p style='" + std::string(style) + "'>" + longText + "</p>").scales[0];
+    for (const auto& [word, points] :
+         {std::pair{"font-size: 75%", 15}, {"font-size: 1.25em", 25}, {"font-size: 2em", 40}}) {
+      restart(20, scale);
+      EXPECT_EQ(drawn({{"html", ""}, {"body", ""}, {"p", style}, {"b", word}}), points) << style << word;
+    }
+  }
+}
+
+TEST_F(BodyTextSizeTest, BuiltInFontSizesDoNotRoundSpanTextUp) {
+  renderer.builtinSizesOnly = true;
+  for (const char* style : {"font-size: 0.889em", "font-size: 0.9em", "font-size: 0.8em", "font-size: 75%"}) {
+    const auto scale = measure("<p><span style='" + std::string(style) + "'>" + longText + "</span></p>").scales[0];
+    for (const uint8_t points : {10, 12, 14, 16}) {
+      restart(points, scale);
+      EXPECT_EQ(drawn({{"p", ""}, {"span", style}}), points) << style;
+    }
+  }
+}
+
+TEST_F(BodyTextSizeTest, BalancedModeIsMeasuredWithTheRulesItUses) {
+  cssParser.rulesBySelector_[".prose"] = CssParser::parseInlineStyle("font-size: 85%");
+  auto size = measure("<p class='prose'>" + longText + "</p>");
+  EXPECT_EQ(size.scales[EpubBodyTextSize::lookup(EpubRenderMode::CrossInkDefault)], 218);
+  EXPECT_EQ(size.scales[EpubBodyTextSize::lookup(EpubRenderMode::Balanced)], 218);
+  // Balanced ignores rules that depend on a parent, so its text is already the normal size.
+  cssParser.rulesBySelector_.clear();
+  cssParser.descendantRules_.push_back({".text", "p", CssParser::parseInlineStyle("font-size: 85%"), 257, 0, false});
+  size = measure("<div class='text'><p>" + longText + "</p></div>");
+  EXPECT_EQ(size.scales[EpubBodyTextSize::lookup(EpubRenderMode::CrossInkDefault)], 218);
+  EXPECT_EQ(size.scales[EpubBodyTextSize::lookup(EpubRenderMode::Balanced)], 256);
 }
 
 TEST_F(ChapterHtmlSlimParserTest, RootRelativeSizesAndAbsoluteSizesRespectReaderZoom) {
@@ -2647,7 +2938,7 @@ TEST_F(ChapterHtmlSlimParserTest, CallbackChunkingPreservesVisibleAndReferencePa
   std::string text;
   for (int i = 0; i < 600; ++i) text += fragment;
   auto layout = [&](size_t chunkSize) {
-    parser.currentTextBlock = std::make_unique<ParsedText>(false, false, false, false, false, 0, BlockStyle{}, true);
+    parser.currentTextBlock = std::make_unique<ParsedText>(false, false, false, 0, BlockStyle{}, true);
     parser.trackReferenceCharacters = true;
     parser.currentPage.reset();
     parser.currentPageNextY = 0;
@@ -2938,6 +3229,37 @@ TEST_F(ChapterHtmlSlimParserTest, PreKeepsHardLineRhythmWithProseSpacingEnabled)
   EXPECT_EQ(lines[2] - lines[1], lineHeight * 2);
   EXPECT_EQ(lines[3] - lines[2], lineHeight + lineHeight / 2);
   EXPECT_EQ(lines[4] - lines[3], lineHeight + lineHeight / 2);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, NumericIndentAppliesToBlockSpansAndDivs) {
+  renderer.spaceAdvance = 6;
+  parser.paragraphIndentation = 5;
+  const XML_Char* attributes[] = {"style", "display:block; text-indent: 2em; text-align: left", nullptr};
+  for (const auto tag : {"div", "span"}) {
+    ChapterHtmlSlimParser::startElement(&parser, tag, attributes);
+    ChapterHtmlSlimParser::characterData(&parser, "Text", 4);
+    EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, 480), 18);
+    ChapterHtmlSlimParser::endElement(&parser, tag);
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, LineBreakDoesNotRestoreOverriddenPublisherIndent) {
+  renderer.spaceAdvance = 6;
+  const XML_Char* attributes[] = {"style", "text-indent: 2em; text-align: left", nullptr};
+  for (const uint8_t choice : {2, 5}) {
+    parser.paragraphIndentation = choice;
+    ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
+    ChapterHtmlSlimParser::characterData(&parser, "First", 5);
+    EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, 480), (choice - 2) * 6);
+    ChapterHtmlSlimParser::startElement(&parser, "br", nullptr);
+    ChapterHtmlSlimParser::endElement(&parser, "br");
+    EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, 480), 0);
+    ChapterHtmlSlimParser::startElement(&parser, "br", nullptr);
+    ChapterHtmlSlimParser::endElement(&parser, "br");
+    ChapterHtmlSlimParser::characterData(&parser, "Second", 6);
+    EXPECT_EQ(parser.currentTextBlock->resolveFirstLineIndent(true, 480), 0);
+    ChapterHtmlSlimParser::endElement(&parser, "p");
+  }
 }
 
 TEST_F(ChapterHtmlSlimParserTest, HtmlBreaksKeepVerseRhythmAndParagraphGaps) {
@@ -3566,7 +3888,7 @@ TEST_F(ChapterHtmlSlimParserTest, DisabledFamilySpanPreservesFocusWordBoundary) 
 }
 
 TEST(ParsedTextFocusTest, ReservesForSegmentsAndTracksTheirSourceOffsets) {
-  ParsedText text(false, false, false, true, false, 0, BlockStyle(), true);
+  ParsedText text(false, true, false, 0, BlockStyle(), true);
   std::string word(1024, 'a');
   word += '!';
   word += std::string(1024, 'b');

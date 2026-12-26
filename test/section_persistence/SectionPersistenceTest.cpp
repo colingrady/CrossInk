@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "Epub/OptimizerSizing.h"
+
 // Include standard headers before the class/private macros below: libstdc++
 // templates declared with `class` do not compile if first parsed under them.
 #include <algorithm>
@@ -72,7 +74,7 @@ std::optional<size_t> findSerializedPageMarker(const std::vector<uint8_t>& bytes
 }  // namespace
 
 namespace {
-constexpr uint8_t kFullVersion = 139;
+constexpr uint8_t kFullVersion = 140;
 constexpr uint8_t kPreDashPunctuationFullVersion = 128;
 constexpr uint8_t kPreDashPunctuationPartialVersion = 0x83;
 constexpr uint8_t kPreCaseFixFullVersion = 129;
@@ -88,7 +90,7 @@ constexpr uint8_t kPreImageAlignmentPartialVersion = 0xCF;
 constexpr uint8_t kPreFieldsetFullVersion = 93;
 constexpr uint8_t kPreFieldsetPartialVersion = 0xCE;
 constexpr uint8_t kS3BitmapFullVersion = 90;
-constexpr uint8_t kPartialVersion = 0xA6;
+constexpr uint8_t kPartialVersion = 0xA7;
 constexpr uint8_t kS3BitmapPartialVersion = 0xCB;
 constexpr uint8_t kC3BitmapFullVersion = 89;
 constexpr uint8_t kC3BitmapPartialVersion = 0xCA;
@@ -131,7 +133,7 @@ struct SectionHarness {
     context->parsePath = "/cache/test.html";
     context->parser = makeUniqueNoThrow<ChapterHtmlSlimParser>(
         epub, context->parsePath, renderer, spec.fontId, spec.lineCompression, spec.extraParagraphSpacing,
-        spec.forceParagraphIndents, spec.paragraphAlignment, spec.viewportWidth, spec.viewportHeight,
+        spec.paragraphIndentation, spec.paragraphAlignment, spec.viewportWidth, spec.viewportHeight,
         spec.hyphenationEnabled, spec.focusReadingEnabled, spec.guideReadingEnabled, spec.wordSpacing,
         [](std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t, uint32_t) {}, spec.embeddedStyle, "", "",
         spec.imageRendering, std::vector<std::string>{}, nullptr, nullptr, spec.renderMode);
@@ -203,6 +205,35 @@ class SectionPersistenceTest : public testing::Test {
 
 void storeText(const std::string& path, const std::string& contents) {
   Storage.put(path, std::vector<uint8_t>(contents.begin(), contents.end()));
+}
+
+TEST_F(SectionPersistenceTest, OnlyBooleanSizingChoicesBypassReaderMeasurement) {
+  using OptimizerSizing::Result;
+  auto parse = [](const std::string& features) {
+    const std::string json = R"({"format":"crossink-optimizer","version":1,"features":)" + features + "}";
+    return OptimizerSizing::parse(reinterpret_cast<const uint8_t*>(json.data()), json.size());
+  };
+  EXPECT_EQ(Result::Unreadable, parse("{"));
+  EXPECT_EQ(Result::Specified, parse(R"({"normalizeBodyFontSize":true})"));
+  EXPECT_EQ(Result::Specified, parse(R"({"normalizeBodyFontSize":false})"));
+  EXPECT_EQ(Result::Legacy, parse(R"({"normalizeBodyFontSize":"false"})"));
+  EXPECT_EQ(Result::Legacy, parse(R"({"normalizeBodyFontSize":0})"));
+  EXPECT_EQ(Result::Legacy, parse(R"({"htmlNormalized":true})"));
+}
+
+TEST_F(SectionPersistenceTest, MeasureLegacyBooksOnPsramOnce) {
+  SectionHarness inky, plain, constrained, unknown;
+  SectionHarness legacy;
+  legacy.epub.optimizerManifest = Epub::ManifestState::Legacy;
+  EXPECT_TRUE(legacy.epub.beginBodyTextMeasurement(true));
+  inky.epub.optimizerManifest = Epub::ManifestState::SizingSpecified;
+  EXPECT_FALSE(inky.epub.beginBodyTextMeasurement(true));
+  plain.epub.optimizerManifest = Epub::ManifestState::Absent;
+  EXPECT_TRUE(plain.epub.beginBodyTextMeasurement(true));
+  EXPECT_FALSE(plain.epub.beginBodyTextMeasurement(true));
+  constrained.epub.optimizerManifest = Epub::ManifestState::Absent;
+  EXPECT_FALSE(constrained.epub.beginBodyTextMeasurement(false));
+  EXPECT_FALSE(unknown.epub.beginBodyTextMeasurement(true));
 }
 
 TEST_F(SectionPersistenceTest, ReadsLeadingImportsInOrderAndStopsAtBodyRules) {
@@ -780,6 +811,27 @@ TEST_F(SectionPersistenceTest, RenderSettingMismatchPreservesCacheForMatchingRet
   ASSERT_TRUE(reopened.loadSectionFile(harness.spec));
   EXPECT_EQ(reopened.pageCount, 2);
   EXPECT_NE(reopened.loadPage(0), nullptr);
+}
+
+TEST_F(SectionPersistenceTest, BookTextSizeAppliesToLayoutAndIdentityTogether) {
+  storeText("/cache/content/0/0.html", "<html><body>text size test</body></html>");
+  struct Case {
+    bool embeddedStyle;
+    EpubRenderMode mode;
+    float zoom;
+  };
+  for (const auto& [embeddedStyle, mode, zoom] :
+       {Case{true, EpubRenderMode::CrossInkDefault, 256.0f / 228}, Case{true, EpubRenderMode::Balanced, 256.0f / 192},
+        Case{true, EpubRenderMode::Light, 1.0f}, Case{false, EpubRenderMode::CrossInkDefault, 1.0f}}) {
+    SectionHarness harness(mode);
+    harness.spec.embeddedStyle = embeddedStyle;
+    harness.spec.renderMode = mode;
+    const auto plain = Section::completedLayoutIdentity(harness.epub, harness.spec);
+    harness.epub.bodyTextScales_ = {228, 192};
+    EXPECT_EQ(Section::completedLayoutIdentity(harness.epub, harness.spec) != plain, zoom > 1.0f);
+    ASSERT_TRUE(harness.section.startBuild(harness.spec));
+    EXPECT_FLOAT_EQ(harness.section.build_->parser->bodyTextZoom, zoom);
+  }
 }
 
 TEST_F(SectionPersistenceTest, TransientPageReadFailureCanRetryTheSameCache) {
@@ -1434,6 +1486,30 @@ TEST_F(SectionPersistenceTest, ProseAlignmentPolicyRejectsOldCompleteAndSuspende
         EXPECT_EQ(reopened.loadSectionFile(harness.spec), !embeddedStyle || align == CssTextAlign::None);
       }
     }
+  }
+}
+
+TEST_F(SectionPersistenceTest, ParagraphIndentationDistinguishesFullAndSuspendedLayoutWidths) {
+  for (const bool partial : {false, true}) {
+    Storage.reset();
+    SectionHarness harness(EpubRenderMode::Light);
+    harness.spec.paragraphIndentation = 4;
+    harness.begin();
+    harness.appendPages(1);
+    if (partial)
+      harness.section.suspendBuild();
+    else
+      ASSERT_TRUE(harness.section.finalizeBuild());
+    {
+      Section same(harness.epub, 0, harness.renderer, sectionCacheSuffixForRenderMode(EpubRenderMode::Light));
+      ASSERT_TRUE(same.loadSectionFile(harness.spec));
+      EXPECT_EQ(same.isPartial(), partial);
+    }
+    auto changed = harness.spec;
+    changed.paragraphIndentation = 5;
+    EXPECT_NE(readerRenderSpecSignature(changed), readerRenderSpecSignature(harness.spec));
+    Section other(harness.epub, 0, harness.renderer, sectionCacheSuffixForRenderMode(EpubRenderMode::Light));
+    EXPECT_FALSE(other.loadSectionFile(changed));
   }
 }
 

@@ -9,6 +9,7 @@
 #include <WiFi.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -61,6 +62,7 @@
 #include "activities/util/OptionSelectionActivity.h"
 #include "components/CompactHeader.h"
 #include "components/DeviceUiPanelClass.h"
+#include "components/DeviceUiScale.h"
 #include "components/SettingsHelpText.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
@@ -1164,19 +1166,36 @@ void SettingsActivity::onTabEvent(const fui::ActionEvent& event, void* user) {
   auto* self = static_cast<SettingsActivity*>(user);
   if (self->optionPopup.isActive()) return;
   if (event.value < 0 || event.value >= categoryCount) return;
-  self->selectedSettingIndex = 0;
-  self->enterCategory(event.value);
-  self->topIndex = 0;
+  self->selectCategoryFromTouch(event.value);
+}
+
+void SettingsActivity::selectCategoryFromTouch(const int category) {
+  selectedSettingIndex = 0;
+  enterCategory(category);
+  topIndex = 0;
   // The switched-to tab repaints as the selected pill; a flash overlay on top
   // of it just repaints the pill in the focused style.
-  self->app.clearTapFlash();
+  app.clearTapFlash();
 }
 
 void SettingsActivity::onRowEvent(const fui::ActionEvent& event, void* user) {
   auto* self = static_cast<SettingsActivity*>(user);
   if (self->optionPopup.isActive()) return;
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+  if (self->hasMetalioGestureGuide() && event.value == self->settingsCount) {
+    self->topIndex = self->settingsCount;
+    self->app.clearTapFlash();
+    self->requestUpdate();
+    return;
+  }
+#endif
   if (event.value < 0 || event.value >= static_cast<int16_t>(self->settingsCount)) return;
   if ((*self->currentSettings)[event.value].type == SettingType::SECTION_HEADER) return;
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+  if (self->isMetalioGestureFooterPage()) {
+    self->topIndex = scrollListBy(self->settingsCount, 0, self->visibleRows, self->settingsCount);
+  }
+#endif
   self->selectedSettingIndex = event.value + 1;
   if (self->isFileBrowserView()) self->showSettingSelection = false;
   // Most rows repaint a different surface (popup, sub-activity, new value);
@@ -1356,6 +1375,9 @@ void SettingsActivity::loop() {
 
   // Handle actions with early return
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+    if (isMetalioGestureFooterPage()) return;
+#endif
     if (mappedInput.isCapacitiveFrontEdge(MappedInputManager::Button::Confirm, true)) {
       haptic_feedback::touch();
     }
@@ -1424,9 +1446,33 @@ void SettingsActivity::loop() {
   }
   if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
     const int delta = swipe == MappedInputManager::SwipeDir::Up ? visibleRows : -visibleRows;
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+    int next = scrollListBy(topIndex, delta, visibleRows, settingsCount);
+    if (hasMetalioGestureGuide()) {
+      if (isMetalioGestureFooterPage()) {
+        next = delta > 0 ? topIndex : scrollListBy(settingsCount, 0, visibleRows, settingsCount);
+      } else if (delta > 0 && next == topIndex && !metalioGestureGuideShown) {
+        next = settingsCount;
+      }
+    }
+#else
     const int next = scrollListBy(topIndex, delta, visibleRows, settingsCount);
+#endif
     if (next != topIndex) {
       topIndex = next;
+      requestUpdate();
+    }
+    return;
+  }
+
+  // Match tapping the adjacent category. Stop at the outer tabs instead of
+  // wrapping. The edge Back gesture and modal inputs were handled above,
+  // while tab-less File Browser settings retain their original behavior.
+  if (mappedInput.hasTouch() && !isFileBrowserView() &&
+      (swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Right)) {
+    const int category = selectedCategoryIndex + (swipe == MappedInputManager::SwipeDir::Left ? 1 : -1);
+    if (category >= 0 && category < categoryCount) {
+      selectCategoryFromTouch(category);
       requestUpdate();
     }
     return;
@@ -1450,6 +1496,20 @@ void SettingsActivity::loop() {
   const auto up = mappedInput.menuButton(MappedInputManager::Button::Up);
   const auto down = mappedInput.menuButton(MappedInputManager::Button::Down);
   const auto navigateRows = [this, &moveSelection](const bool forward) {
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+    if (hasMetalioGestureGuide()) {
+      if (isMetalioGestureFooterPage()) {
+        topIndex = 0;
+        moveSelection(forward ? 0 : settingsCount, forward);
+        return;
+      }
+      if (forward && selectedSettingIndex == settingsCount && !metalioGestureGuideShown) {
+        topIndex = settingsCount;
+        requestUpdate();
+        return;
+      }
+    }
+#endif
     const int index = isFileBrowserView()
                           ? (forward ? (selectedSettingIndex >= settingsCount ? 1 : selectedSettingIndex + 1)
                                      : (selectedSettingIndex <= 1 ? settingsCount : selectedSettingIndex - 1))
@@ -1533,7 +1593,49 @@ bool SettingsActivity::handleHomeGesture() {
   return true;
 }
 
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+bool SettingsActivity::hasMetalioGestureGuide() const {
+  return activeSubmenu == SettingAction::ControlsTapsGestures || activeSubmenu == SettingAction::ControlsTwoFingerSwipe;
+}
+
+#ifdef SIMULATOR
+freeink::ui::Rect SettingsActivity::simulatorMetalioGestureContinuationRect() const {
+  const int16_t x = renderer.getScreenWidth() / 2;
+  for (int16_t y = 0; y < renderer.getScreenHeight(); y += 4) {
+    freeink::ui::Interaction hit;
+    if (app.hitPublished(x, y, ACTION_ROW, hit) && hit.value == settingsCount) return hit.rect;
+  }
+  return {};
+}
+#endif
+#endif
+
+#if CROSSINK_APP_DEVICE_METALIO_PLUS && defined(SIMULATOR)
+freeink::ui::Rect SettingsActivity::simulatorSettingsTabRect(const int category) const {
+  // Find the actual published slot rather than assuming equal widths.
+  for (int16_t y = 0; y < renderer.getScreenHeight(); y += 8) {
+    for (int16_t x = 0; x < renderer.getScreenWidth(); x += 8) {
+      fui::Interaction hit;
+      if (app.hitPublished(x, y, ACTION_TAB, hit) && hit.value == category) return hit.rect;
+    }
+  }
+  return {};
+}
+
+bool SettingsActivity::simulatorSettingsTabPointSafe(int x, int y, int category) const {
+  fui::Interaction hit;
+  if (!app.hitPublished(x, y, ACTION_TAB, hit) || hit.value != category || app.hitPublished(x, y, ACTION_ROW, hit))
+    return false;
+  const auto back = TouchHeaderBackButton::titleTouchRect(renderer, TouchHeaderBackButton::compactHeaderRect(renderer),
+                                                          settingsHeaderTitle(isFileBrowserView()));
+  return x < back.x || x >= back.x + back.width || y < back.y || y >= back.y + back.height;
+}
+#endif
+
 void SettingsActivity::toggleCurrentSetting() {
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+  if (isMetalioGestureFooterPage()) return;
+#endif
   int selectedSetting = selectedSettingIndex - 1;
   if (selectedSetting < 0 || selectedSetting >= settingsCount) {
     return;
@@ -2205,19 +2307,100 @@ void SettingsActivity::buildSettingsScreen(UiApp::ScreenType& screen) {
   // too much width. Vertical padding stays for the pill height.
   tabProps.tabInset = fui::Insets{2, 2, 4, 2};
   tabProps.contentInset = fui::Insets{2, 4, 2, 4};
-  const int16_t tabLineHeight = screen.target().lineHeight(screen.theme().smallText.font);
+  const bool borderedTabs = metrics.tabBarAppearance == ThemeTabBarAppearance::BorderedText;
+#if CROSSINK_APP_DEVICE_METALIO_PLUS
+  // Metalio's visible pills and slots are drawn unchanged. Publish explicit
+  // full-area targets below, including the otherwise unused separator space.
+  // Avoid duplicate SDK targets so adjacent tabs cannot compete for a tap.
+  tabProps.action = fui::NO_ACTION;
+  const auto registerTabTarget = [&](const fui::Rect hit, const int i) {
+    screen.frame().hit(hit, ACTION_TAB, static_cast<int16_t>(i), fui::InputTouch,
+                       tabs[i].selected ? fui::StateSelected : fui::StateNormal);
+  };
+  std::array<int16_t, categoryCount> tabWidths{};
+  bool distributeTabs = false;
+  // Metalio Large uses the standard native 18 pt UI face. Keep equal touch slots when
+  // possible, or give a wider translated label its measured share of the
+  // band before reducing the font uniformly. The landscape rail retains its
+  // existing width and four equally tall slots.
+  if (SETTINGS.uiScale == CrossPointSettings::UI_SCALE_LARGE) {
+    const int available = screen.body().width;
+    const int equalWidth = available / categoryCount;
+    const int horizontalPadding = borderedTabs ? 0 : 12;
+    const auto fits = [&](const int fontId, std::array<int16_t, categoryCount>& widths) {
+      const auto font = renderer.getFontMap().find(fontId);
+      if (font == renderer.getFontMap().end()) return false;
+      int total = 0;
+      for (int i = 0; i < categoryCount; ++i) {
+        const auto& tab = tabs[i];
+        int labelWidth = renderer.getTextWidth(fontId, tab.label, EpdFontFamily::REGULAR);
+        if (borderedTabs || tabProps.text.bold)
+          labelWidth = std::max(labelWidth, renderer.getTextWidth(fontId, tab.label, EpdFontFamily::BOLD));
+        const int width = std::max<int>(screen.theme().minTouchSize, labelWidth + horizontalPadding);
+        if (width > available || (landscapeTouch && width > equalWidth)) return false;
+        widths[i] = static_cast<int16_t>(width);
+        total += width;
+      }
+      return landscapeTouch || total <= available;
+    };
+    int chosen = UI_12_FONT_ID;
+    bool found = false;
+    for (const int candidate : {UI_12_FONT_ID, UI_10_FONT_ID, device_ui::kCompactUi12Id}) {
+      if (fits(candidate, tabWidths)) {
+        chosen = candidate;
+        found = true;
+        break;
+      }
+    }
+    if (found && !landscapeTouch &&
+        std::any_of(tabWidths.begin(), tabWidths.end(), [equalWidth](int width) { return width > equalWidth; })) {
+      // Share the spare pixels evenly so short labels still have substantial
+      // touch targets. Consume the full band (including rounding remainder).
+      int spare = available;
+      for (const auto width : tabWidths) spare -= width;
+      for (int i = 0; i < categoryCount; ++i) {
+        tabWidths[i] += static_cast<int16_t>(spare / categoryCount + (i < spare % categoryCount ? 1 : 0));
+      }
+      distributeTabs = true;
+    }
+    // Borrow the existing title slot only for the tab band. Restore it before
+    // rendering settings content; other components' type sizes must not change.
+    uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, chosen);
+    tabProps.text.font = fui::GfxRendererTarget::FONT_TITLE;
+#ifdef SIMULATOR
+    simulatorSettingsTabFont = chosen;
+    simulatorSettingsTabsFit = found;
+#endif
+  }
+#ifdef SIMULATOR
+  else {
+    simulatorSettingsTabFont = uiScaleSpec().smallFontId;
+    simulatorSettingsTabsFit = true;
+  }
+#endif
+#endif
+  const int16_t tabLineHeight = screen.target().lineHeight(tabProps.text.font);
   const bool touchTabs = mappedInput.hasTouch();
   const bool roomyTabs = touchTabs && device_ui::isRoomyPanel(renderer.getScreenWidth(), renderer.getScreenHeight());
   const int16_t preferredTabHeight = touchTabs ? (roomyTabs ? TOUCH_TAB_BAR_HEIGHT + 10 : TOUCH_TAB_BAR_HEIGHT)
                                                : static_cast<int16_t>(metrics.tabBarHeight);
-  const int16_t tabLineWithPadding = tabLineHeight + (roomyTabs ? 16 : 10);
+  int16_t tabLineWithPadding = tabLineHeight + (roomyTabs ? 16 : 10);
+#if CROSSINK_APP_DEVICE_METALIO_PLUS
+  if (SETTINGS.uiScale == CrossPointSettings::UI_SCALE_LARGE && !landscapeTouch) {
+    // Retain the roomy 78 px band even though the standard 18 pt face has
+    // a shorter line height. The selected pill and list viewport share the
+    // same band, so labels gain breathing room without overlap.
+    tabLineWithPadding = std::max<int16_t>(78, tabLineWithPadding + 12);
+    tabProps.tabInset.top += 2;
+    tabProps.tabInset.bottom += 2;
+  }
+#endif
   const int16_t tabBand = std::max(preferredTabHeight, tabLineWithPadding);
   // Legacy Lyra two-state treatment: with the selection on the tab band, the
   // band fills gray and the active tab is a solid pill; with the selection
   // down in the list, the band is plain and the active tab keeps a gray box
   // with an underline. The 1px rule under the band is always there.
   const bool tabsFocused = selectedSettingIndex == 0;
-  const bool borderedTabs = metrics.tabBarAppearance == ThemeTabBarAppearance::BorderedText;
   const bool roundedRaffTabs = SETTINGS.uiTheme == CrossPointSettings::UI_THEME::ROUNDEDRAFF;
   tabProps.divider = true;
   fui::StyleSet tabStyles;
@@ -2271,6 +2454,12 @@ void SettingsActivity::buildSettingsScreen(UiApp::ScreenType& screen) {
         screen.target().fill(tabRect, fui::Paint::dither(fui::Color::LightGray));
       }
       drawUiTabBar(screen, railProps, tabRect, metrics.tabBarAppearance);
+#if CROSSINK_APP_DEVICE_METALIO_PLUS
+      // The gap beside the rail belongs to categories, not the settings list.
+      registerTabTarget(
+          fui::Rect{tabRect.x, tabRect.y, static_cast<int16_t>(railWidth + metrics.verticalSpacing), tabRect.height},
+          i);
+#endif
       tabY = static_cast<int16_t>(tabY + tabHeight);
     }
     screen.target().fill(fui::Rect{static_cast<int16_t>(body.x + railWidth - 1), body.y, 1, body.height},
@@ -2283,9 +2472,42 @@ void SettingsActivity::buildSettingsScreen(UiApp::ScreenType& screen) {
     if (!roundedRaffTabs && !borderedTabs && tabsFocused) {
       screen.target().fill(tabRect, fui::Paint::dither(fui::Color::LightGray));
     }
-    drawUiTabBar(screen, tabProps, tabRect, metrics.tabBarAppearance);
+#if CROSSINK_APP_DEVICE_METALIO_PLUS
+    if (distributeTabs) {
+      int16_t x = tabRect.x;
+      for (int i = 0; i < categoryCount; ++i) {
+        fui::TabBarProps single = tabProps;
+        single.tabs = &tabs[i];
+        single.count = 1;
+        drawUiTabBar(screen, single, fui::Rect{x, tabRect.y, tabWidths[i], tabRect.height}, metrics.tabBarAppearance);
+        x += tabWidths[i];
+      }
+    } else
+#endif
+    {
+      drawUiTabBar(screen, tabProps, tabRect, metrics.tabBarAppearance);
+    }
     screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+#if CROSSINK_APP_DEVICE_METALIO_PLUS
+    // Include divider and the blank spacer beneath the strip; stop exactly
+    // at the settings list's next available pixel. Match variable tab widths.
+    const int16_t hitHeight = static_cast<int16_t>(screen.body().y - tabRect.y);
+    int16_t x = tabRect.x;
+    for (int i = 0; i < categoryCount; ++i) {
+      const int16_t width =
+          distributeTabs
+              ? tabWidths[i]
+              : static_cast<int16_t>(i == categoryCount - 1 ? tabRect.right() - x : tabRect.width / categoryCount);
+      registerTabTarget(fui::Rect{x, tabRect.y, width, hitHeight}, i);
+      x += width;
+    }
+#endif
   }
+
+#if CROSSINK_APP_DEVICE_METALIO_PLUS
+  if (SETTINGS.uiScale == CrossPointSettings::UI_SCALE_LARGE)
+    uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, uiScaleSpec().titleFontId);
+#endif
 
   const StrId submenuTitle = activeSubmenuTitleId();
   if (submenuTitle != StrId::STR_NONE_OPT) {
@@ -2375,9 +2597,28 @@ void SettingsActivity::buildSettingsScreen(UiApp::ScreenType& screen) {
   if (activeSubmenu == SettingAction::ControlsPageTurnDirections) simulatorPageTurnHelpComplete &= rows > 0;
 #endif
   visibleRows = rows > 0 ? rows : 1;
-  topIndex = scrollListBy(topIndex, 0, visibleRows, settingsCount);  // clamp to range
+#if CROSSINK_APP_METALIO_GESTURE_GUIDE
+  const bool footerPage = isMetalioGestureFooterPage();
+  if (!footerPage) topIndex = scrollListBy(topIndex, 0, visibleRows, settingsCount);
+  props.topIndex = static_cast<uint16_t>(topIndex);
+  metalioGestureGuideShown =
+      hasMetalioGestureGuide() &&
+      drawMetalioGestureFooter(screen, renderer, static_cast<int16_t>(metrics.contentSidePadding), props, footerPage);
+#ifdef SIMULATOR
+  simulatorMetalioGestureGuideComplete = metalioGestureGuideShown;
+#endif
+  if (!metalioGestureGuideShown && !footerPage) {
+    if (hasMetalioGestureGuide()) {
+      drawMetalioGestureContinuation(screen, props, items);
+    } else {
+      screen.list(props);
+    }
+  }
+#else
+  topIndex = scrollListBy(topIndex, 0, visibleRows, settingsCount);
   props.topIndex = static_cast<uint16_t>(topIndex);
   screen.list(props);
+#endif
 }
 
 void SettingsActivity::render(RenderLock&&) {

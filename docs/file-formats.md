@@ -714,6 +714,12 @@ Version 11 appends the image-grayscale toggle after the mask and moves the SD-fo
 mask bit from 18 to 19. Older records retain their existing overrides and inherit
 the global image-grayscale setting. This drawing-only setting does not invalidate
 EPUB layout or image caches.
+
+The existing paragraph indent byte and override bit retain their positions.
+`paragraphIndentation` stores 0 for Book's Style, 1 for Auto and 2–7 for
+zero to five spaces. Global settings import the old `forceParagraphIndents`
+toggle as 0 or 1 when the new key is absent.
+
 Version 18 appends `u8 autoFitLineSpacing` (0 off, 1 on), with override bit 25.
 Version 18 always includes the preceding `wordHoldAction` byte (3 means inherit).
 Books without the new override keep using v16 or v17. Existing records and
@@ -764,7 +770,7 @@ struct ReaderSettingsBin {
     u8 textAntiAliasing;
     u8 imageRendering; // 0 = display, 1 = placeholder, 2 = hide
     u8 extraParagraphSpacing;
-    u8 forceParagraphIndents;
+    u8 paragraphIndentation;
     u8 focusReadingEnabled;
     u8 guideReadingEnabled;
     u8 snapshotRenderMode;
@@ -1337,7 +1343,7 @@ through cache cleanup, so measurement and drawing use the same glyph substitutio
 The new identity rebuilds existing full and partial layouts for these families;
 body-only and built-in font identities stay unchanged. No binary payload changes.
 
-On X3 and X4, larger EPUB text uses the loaded bitmap. A larger SD font no
+On devices using the bitmap-only font backend, larger EPUB text uses the loaded bitmap. A larger SD font no
 longer participates in the reader font identity, so cached layouts that used
 one rebuild automatically.
 
@@ -1365,9 +1371,36 @@ The sibling file `charging-source-v1` in the book cache contains the 64-bit litt
 Replacing or deleting a section through the firmware invalidates the record.
 A missing or mismatched record falls back to individual chapter cache checks.
 
+## `body_text.bin`
+
+Readers with PSRAM measure only when Embedded Style is enabled outside Light
+mode. Inky and File Transfer write a boolean `features.normalizeBodyFontSize`
+in `META-INF/crossink/optimizer-v1.json`. True requests normalization during
+optimization and false preserves publisher sizing. Both skip reader measurement
+and this cache. Older manifests without a boolean use normal reader sizing.
+
+The size most of a book's prose is styled at, measured once from up to three
+chapters near the middle of the book. The payload is 28 bytes: a six-word source
+identity (`0x42545302`, CSS cache version, EPUB size low and high words, EPUB
+modification time, CSS source limit) and two `uint16_t` sizes: one for CrossInk
+Default mode and one for Balanced, which ignores some CSS rules. The low 15 bits are
+1-2048, where 256 is the reader's own size; the high bit marks a book whose `html`
+size is smaller than that. A missing, invalid or mismatched record is measured again.
+
+When the value is not 256, layout scales the book's text so its main text matches
+the reader's size. The value is then part of the section's word-layout
+identity, so only affected books rebuild, without a version change or a manual
+cache reset. Reading progress is kept.
+
 ## `section.bin`
 
-### Version 139 (current development)
+### Version 140 (current development)
+
+Complete sections use 140 and suspended sections use `0xA7`. The indent byte
+stores the full paragraph indentation choice. Both caches rebuild automatically
+because extra paragraph spacing no longer suppresses the book’s indents.
+
+### Version 139
 
 Chapter styles include local CSS imports before the importing sheet's own rules.
 Compiled chapter CSS uses `chapter_css/i<hash>/` to skip older compiled rules.
@@ -2053,7 +2086,7 @@ struct SectionBin {
     s32 fontId;
     float lineCompression;
     bool extraParagraphSpacing;
-    bool forceParagraphIndents;
+    u8 paragraphIndentation;
     u8 paragraphAlignment;
     u16 viewportWidth;
     u16 viewportHeight;
@@ -2210,12 +2243,14 @@ replacement at the same path on X3/X4, Sticky (SPI SD) and X4 Pro (SDMMC).
 Revision 18 adds the serialized `list-style-type` property used to number
 ordered lists and suppress list markers. It also includes the PSRAM streamed
 stylesheet path introduced in revision 16, which admits sources up to 512 KiB
-on PSRAM readers while C3 retains its 128 KiB limit. Existing rule-count and
+on devices with PSRAM, while devices without usable PSRAM retain the 128 KiB limit. Existing rule-count and
 internal-memory guards still apply. Rebuilding an invalid CSS cache also
 invalidates section caches through the existing EPUB-load path, so books that
 previously cached zero rules can restore hidden content and layout rules.
 
-## S3 scalable reader fonts
+<a id="s3-scalable-reader-fonts"></a>
+
+## Scalable reader fonts (PSRAM devices)
 
 Static TTF support uses font-content and backend identities to invalidate
 affected EPUB layouts. Section-cache serialization is unchanged. Existing
@@ -2723,7 +2758,7 @@ The layout font that follows is an OpenType font holding only `head`, `hhea`,
 128 KB flash slot) `CPac`. Its glyph order is the one the style's glyph tokens
 (U+F0000 + glyph ID) index.
 
-On the standard C3 flash layout, the shaper can map two 128 KiB blobs from the last 384 KiB of hyphenation bank 1. The first 128 KiB region holds the directory. Bank starts and language slots retain their addresses. If an existing pack occupies the tail, the cache leaves it alone. New pack installs reserve the tail when it is free.
+On the standard C3 flash layout, the shaper can map two 128 KiB blobs from the last 384 KiB of hyphenation bank 1. The first 128 KiB region holds the directory. On smaller C3 partitions from 1 MiB up to 1.625 MiB (exclusive), the last 132 KiB of bank 1 holds a 4 KiB directory and two 64 KiB slots. Bank starts and language slots retain their addresses. If an existing pack occupies the tail, the cache leaves it alone. New pack installs reserve the tail when it is free.
 
 ### `CPac`: lookup filters
 
@@ -2793,8 +2828,9 @@ run after it, `u8` reserved) and `lookupCount` lookups (`u16` lookup index,
 ## EPUB `reader-manifests.bin`
 
 Optional for unprotected books. Nine little-endian 32-bit words hold the source
-identity (same six words as the terminal CSS marker, version 2 and limit 65536),
-optimizer status (0 absent, 1 manifest only, 2 packaged image index),
+identity (same six words as the terminal CSS marker, version 3 on PSRAM devices, version 2 otherwise, limit 65536),
+optimizer status (0 absent, 1 manifest only, 2 packaged image index, plus 4 in
+version 3 if the manifest specifies a body sizing preference),
 X-Locations byte count, and CRC32 of the first
 eight words plus the following raw JSON bytes. Zero bytes means no locations.
 Missing or invalid records fall back to the EPUB. Clear the book cache after

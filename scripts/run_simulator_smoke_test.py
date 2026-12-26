@@ -790,6 +790,8 @@ def run_smoke(args: argparse.Namespace) -> int:
             env["CROSSINK_SIMULATOR_SMOKE_READER_TOP_DRAWER"] = "1"
         if args.frontlight_sync:
             env["CROSSINK_SIMULATOR_SMOKE_FRONTLIGHT_SYNC"] = "1"
+        if args.frontlight_chapter_wrap:
+            env["CROSSINK_SIMULATOR_SMOKE_FRONTLIGHT_CHAPTER_WRAP"] = "1"
         if args.frontlight_layout:
             env["CROSSINK_SIMULATOR_SMOKE_FRONTLIGHT_LAYOUT"] = "1"
         if args.frontlight_captures:
@@ -813,10 +815,14 @@ def run_smoke(args: argparse.Namespace) -> int:
         if args.sync_server_captures:
             env["CROSSINK_SIMULATOR_SMOKE_STATUS_BAR_CAPTURES"] = str(Path(args.sync_server_captures).resolve())
             env["CROSSINK_SIMULATOR_SMOKE_SYNC_SERVER_CAPTURES"] = "1"
+        if args.settings_tab_swipes:
+            env["CROSSINK_SIMULATOR_SMOKE_SETTINGS_TAB_SWIPES"] = "1"
         if args.settings_back:
             env["CROSSINK_SIMULATOR_SMOKE_SETTINGS_BACK"] = "1"
         if args.interval_layout:
             env["CROSSINK_SIMULATOR_SMOKE_INTERVAL_LAYOUT"] = "1"
+        if args.settings_tabs:
+            env["CROSSINK_SIMULATOR_SMOKE_SETTINGS_TABS"] = "1"
         if args.page_turn_directions:
             env["CROSSINK_SIMULATOR_SMOKE_PAGE_TURN_DIRECTIONS"] = "1"
         if args.menu_orientation:
@@ -925,6 +931,10 @@ def run_smoke(args: argparse.Namespace) -> int:
         print("Simulator did not complete Wi-Fi transmit-power checks", file=sys.stderr)
         return 2
 
+    if args.frontlight_chapter_wrap and "Simulator smoke test passed: frontlight chapter wrap" not in proc.stdout:
+        raise AssertionError("Frontlight chapter wrap test did not pass")
+    if args.settings_tab_swipes and "Simulator smoke test passed: settings tab swipes" not in proc.stdout:
+        raise AssertionError("Settings tab swipe test did not pass")
     if args.settings_back and "Simulator smoke test passed: settings back zones" not in proc.stdout:
         print("Simulator did not complete the Settings back-zone checks", file=sys.stderr)
         return 2
@@ -1094,6 +1104,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--file-browser-sync-return", action="store_true", help="Check browser sync return across network reboots")
     parser.add_argument("--reader-top-drawer", action="store_true", help="Check capability-based reader top drawer, details/light controls, dismissal, bottom menu and Home action")
     parser.add_argument("--frontlight-sync", action="store_true", help="Check frontlight sync outside the reader with stats enabled and disabled (X4 Pro)")
+    parser.add_argument("--frontlight-chapter-wrap", action="store_true", help="Check long chapter titles in Frontlight and reader-details drawers across themes, rotations and scales")
     parser.add_argument("--frontlight-layout", action="store_true", help="Check frontlight drawer bounds, handle swipes/taps, reader return and explicit Home across scales, orientations and themes (X4 Pro)")
     parser.add_argument("--frontlight-captures", help="Directory for frontlight layout framebuffer captures (PGM)")
     parser.add_argument("--opds-catalog", action="store_true", help="Check OPDS catalog release and download return flows")
@@ -1104,8 +1115,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--release-notes", action="store_true", help="Check the one-time What's New screen (Download, Update, touch Later vs swipe, landscape hints) and the Settings Release Notes entry; captures via --about-captures")
     parser.add_argument("--about-captures", help="Directory for About framebuffer captures (PGM)")
     parser.add_argument("--sync-server-captures", help="Directory for Sync Server settings captures (PGM)")
+    parser.add_argument("--settings-tab-swipes", action="store_true", help="Check touch category navigation, modal isolation, and existing gestures across layouts")
     parser.add_argument("--settings-back", action="store_true", help="Check consistent back headers, tap targets and navigation across screens, themes, orientations and sizes (touch profiles)")
     parser.add_argument("--interval-layout", action="store_true", help="Check interval picker spacing and touch targets in all rotations and UI scales; captures via --about-captures")
+    parser.add_argument("--settings-tabs", action="store_true", help="Check Metalio Settings category text and actual touch targets")
     parser.add_argument("--page-turn-directions", action="store_true", help="Check physical page-turn directions in all rotations and settings persistence")
     parser.add_argument("--menu-orientation", action="store_true", help="Check physical menu labels/actions in all rotations independently of reader preferences; captures via --about-captures")
     parser.add_argument("--home-swipe", action="store_true", help="Check bottom-edge Home swipes, ordinary list swipes, and reader menu gestures on touch devices")
@@ -1128,6 +1141,10 @@ def parse_args() -> argparse.Namespace:
         args.book = str(ROOT / "test" / "epubs" / "font-prewarm-benchmark.epub")
     if args.touch_availability and args.env not in ("sticky-simulator", "x4-pro-simulator"):
         parser.error("--touch-availability requires a touch simulator")
+    if args.settings_tab_swipes and args.env not in ("x4-pro-simulator", "sticky-simulator", "metalio-eink4-plus-simulator"):
+        parser.error("--settings-tab-swipes requires a touch simulator profile")
+    if args.settings_tabs and args.env != "metalio-eink4-plus-simulator":
+        parser.error("--settings-tabs requires --env metalio-eink4-plus-simulator")
     if args.settings_back and args.env not in ("x4-pro-simulator", "sticky-simulator", "metalio-eink4-plus-simulator"):
         parser.error("--settings-back requires a touch simulator profile")
     if args.font_browser_return and (not args.font_dir or not args.font_family):

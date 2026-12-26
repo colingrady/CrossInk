@@ -254,6 +254,45 @@ test('HTTPS File Transfer uploads repaired EPUBs without changing valid chapters
     assert.match(actual.opf, /<itemref idref="c2"\s*\/>/);
     assert.equal(actual.lossyDeclined, true);
     assert.equal(actual.piDeclined, true);
+    const sizing = await page.evaluate(async () => {
+      const toggle = document.getElementById('normalizeBodyFontSizeToggle');
+      const initial = toggle.checked;
+      const run = async (fixed) => {
+        const zip = new JSZip();
+        zip.file('mimetype', 'application/epub+zip');
+        zip.file('OPS/content.opf', '<package xmlns="http://www.idpf.org/2007/opf"><metadata>' +
+          (fixed ? '<meta property="rendition:layout">pre-paginated</meta>' : '') +
+          '</metadata><manifest><item id="c" href="body.xhtml" media-type="application/xhtml+xml"/></manifest>' +
+          '<spine><itemref idref="c"/></spine></package>');
+        zip.file('META-INF/container.xml', '<container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>');
+        zip.file('other.opf', '<package/>');
+        zip.file('OPS/body.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Body</title></head><body>' +
+          '<p class="small">“Hello!”</p><p class="small">A regular paragraph with a publisher-defined size and some words.</p>' +
+          '<p class="caption">This is a longer caption with a deliberately smaller size.</p></body></html>');
+        const file = new File([await zip.generateAsync({ type: 'uint8array' })], 'Sizing.epub');
+        const out = await JSZip.loadAsync(await convertEpubFile(file));
+        const manifest = JSON.parse(await out.file('META-INF/crossink/optimizer-v1.json').async('string'));
+        if (!out.file('other.opf')) throw new Error('Lost alternate package');
+        const text = await out.file('OPS/body.xhtml').async('string');
+        const doc = new DOMParser().parseFromString(text, 'application/xhtml+xml');
+        return [manifest.features.normalizeBodyFontSize, ...Array.from(doc.querySelectorAll('p'), p =>
+          p.getAttribute('style')?.includes('font-size: 1em !important') ?? false)];
+      };
+      const regular = await run(false);
+      const fixed = await run(true);
+      applyUploadSettings({ rememberSettings: true, normalizeBodyFontSize: false });
+      updateUploadSettingsPersistence();
+      toggle.checked = true;
+      restoreUploadSettingsFromStorage();
+      const optedOut = await run(false);
+      applyUploadSettings();
+      updateUploadSettingsPersistence();
+      return { initial, regular, fixed, optedOut };
+    });
+    assert.deepEqual(sizing, {
+      initial: true, regular: [true, true, true, false],
+      fixed: [true, false, false, false], optedOut: [false, false, false, false]
+    });
     // The malformed chapters above deliberately force a fail-closed CSS
     // graph. Exercise actual pruning through the same optimizer with a
     // separate strict XHTML EPUB and a transitive dependency graph.
@@ -283,6 +322,23 @@ test('HTTPS File Transfer uploads repaired EPUBs without changing valid chapters
       const opf = parser.parseFromString(await optimized.file('OPS/content.opf').async('string'), 'application/xml');
       const doc = parser.parseFromString(await optimized.file('OPS/semantic.xhtml').async('string'), 'application/xhtml+xml');
 
+      // The manifest can identify XHTML independently of its file extension.
+      // Only the unscanned chapter links orphan.css and uses .dead.
+      const originalOpf = await zip.file('OPS/content.opf').async('string');
+      zip.file('OPS/content.opf', originalOpf.replace('</manifest>',
+        '<item id="extra" href="extra" media-type="application/xhtml+xml"/></manifest>'));
+      zip.file('OPS/extra', chapter.replace('live.css', 'orphan.css').replace('Heading', 'dead'));
+      const incomplete = await optimize(zip);
+      zip.remove('OPS/extra');
+      zip.file('OPS/content.opf', originalOpf);
+
+      // An encoded leading space belongs to the ZIP entry name.
+      zip.file('OPS/ layout.css', '.Heading {color:navy}');
+      zip.file('OPS/layout.css', '.Heading {color:gray}');
+      zip.file('OPS/semantic.xhtml', chapter.replace('dead.css', '%20layout.css'));
+      const spaced = await optimize(zip);
+      zip.file('OPS/semantic.xhtml', chapter);
+
       // Unknown CSS syntax is not evidence of an unused file. Abort pruning,
       // keep even the orphan/linked sheets and the original declarations.
       const uncertainSource = '@import url("unterminated.css"; .dead {margin:0}';
@@ -291,6 +347,10 @@ test('HTTPS File Transfer uploads repaired EPUBs without changing valid chapters
       const uncertainManifest = JSON.parse(await uncertain.file('META-INF/crossink/optimizer-v1.json').async('string'));
       return {
         css, imported,
+        keptSpaced: Boolean(spaced.file('OPS/ layout.css')),
+        keptLookalike: Boolean(spaced.file('OPS/layout.css')),
+        keptExtraSheet: Boolean(incomplete.file('OPS/orphan.css')),
+        keptExtraRule: (await incomplete.file('OPS/live.css').async('string')).includes('.dead {font-size:99px}'),
         emptyImported: await optimized.file('OPS/empty import.css').async('string'),
         hasInlineImported: Boolean(optimized.file('OPS/inline.css')),
         deadLinked: Boolean(optimized.file('OPS/dead.css')),
@@ -305,6 +365,10 @@ test('HTTPS File Transfer uploads repaired EPUBs without changing valid chapters
         uncertainSource,
       };
     }, sent);
+    assert.equal(pruning.keptSpaced, true);
+    assert.equal(pruning.keptLookalike, false);
+    assert.equal(pruning.keptExtraSheet, true);
+    assert.equal(pruning.keptExtraRule, true);
     assert.equal(pruning.cssRemoved, true);
     for (const kept of ['@import "chapter styles.css"', '@import url("empty import.css")',
       '.heading {text-align:center}', '#CHAPTER {margin-top:2em}', '.café {font-size:1.2rem}',
