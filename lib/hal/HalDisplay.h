@@ -62,7 +62,7 @@ class HalDisplay {
   void prepareReaderPower();
   void setTextDarkness(uint8_t level, bool singleTone) {
     einkDisplay.setTextDarkness(singleTone ? level : 0);
-    directGrayText = singleTone && level == 0;
+    directGrayText = singleTone;
   }
   // RenderLock protects the returned planes until the next controller idle call.
   uint8_t* nextGrayPage(size_t bytes) { return einkDisplay.nextGrayPage(bytes); }

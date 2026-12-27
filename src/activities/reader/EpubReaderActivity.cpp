@@ -10557,9 +10557,9 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
     // The busy callback runs inside the driver. Only publish after it returns
     // and the visible frame has been committed. A different clock, highlight
     // or navigation target is safe: the driver compares the full page first.
-    if (next.ran && preparedTextPage && preparedTextPage->page == next.target && !SETTINGS.textDarkness &&
-        !SETTINGS.twoToneTextAA && !SETTINGS.ruledLines && !pendingManualPageTurns.hasPending() && !relayoutWindow &&
-        !searchPreview && deferredRefreshCountdown > 1) {
+    if (next.ran && preparedTextPage && preparedTextPage->page == next.target && !SETTINGS.twoToneTextAA &&
+        !SETTINGS.ruledLines && !pendingManualPageTurns.hasPending() && !relayoutWindow && !searchPreview &&
+        deferredRefreshCountdown > 1) {
       const size_t bytes = deferredGrayscalePlanes.bytes;
       if (auto* planes = display.nextGrayPage(bytes)) {
         memcpy(planes, prerenderBw.get(), bytes);

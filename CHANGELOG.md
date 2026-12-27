@@ -47,7 +47,7 @@
 - Return to EPUB text pages sooner after closing the reader or Frontlight menu on supported X4 Pro, X4 Classic, and EEGO A4 displays ([Discussion #1072](https://github.com/uxjulia/CrossInk/discussions/1072) by Colin Grady).
 - On X3 readers with a UC8253 display, switch off display power after two idle seconds while keeping the page visible.
 - Show a low-memory message when a secure connection runs out of memory during reading progress sync or plugin catalog browsing.
-- On EEGO A4, start powering the display while drawing a page, prepare upcoming EPUB text pages on the display controller, and tune single-tone text darkness on the panel.
+- On EEGO A4, start powering the display while drawing a page, prepare upcoming EPUB text pages at all three Text Darkness levels, and tune single-tone text darkness on the panel.
 - Give the bottom buttons more room below the covers in Cover Grid on Picco and X4 Pro. New Picco calibrations also leave more room at the top and keep text clear of the rounded bottom corners.
 
 ### Fixed
