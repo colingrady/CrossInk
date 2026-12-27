@@ -116,6 +116,20 @@ TEST_F(ProgressSync, CursorProbeDoesNotRetryAsAPage) {
   EXPECT_EQ(pull(0), Client::RESPONSE_TOO_LARGE);
   EXPECT_EQ(testHttp.urls.size(), 1U);
 }
+TEST_F(ProgressSync, ReportsTlsMemoryFailureBeforeAndDuringTransfer) {
+  testHttp.oom = true;
+  testHttp.replies = {{"", -1, false}};
+  EXPECT_EQ(Client::authenticate(), Client::LOW_MEMORY);
+  EXPECT_EQ(pull(), Client::LOW_MEMORY);
+  KOReaderProgress progress{};
+  progress.document = DOCUMENT;
+  testHttp.replies = {{"{}", 200, false}};
+  EXPECT_EQ(Client::updateProgress(progress), Client::LOW_MEMORY);
+  std::vector<KOReaderProgress> batch{progress};
+  EXPECT_EQ(Client::updateProgressBatch(batch), Client::LOW_MEMORY);
+  EXPECT_TRUE(changes.empty());
+}
+
 TEST_F(ProgressSync, PreservesLegacyAndHttpResults) {
   for (const auto [status, expected] : {std::pair{401, Client::AUTH_FAILED},
                                         {404, Client::FEED_UNSUPPORTED},

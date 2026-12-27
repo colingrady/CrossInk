@@ -73,6 +73,7 @@ class PluginSleepBudget : public testing::Test {
     PluginLocations::entries.clear();
     pluginevents::refreshSubscriptions();
     freeink::fakeNow = 0;
+    SecureHttpClient::oom = false;
     SecureHttpClient::sends = 0;
     SecureHttpClient::sent.clear();
     SecureHttpClient::timeouts.clear();
@@ -84,6 +85,23 @@ class PluginSleepBudget : public testing::Test {
     WIFI_STORE = {};
   }
 };
+
+TEST_F(PluginSleepBudget, ReportsLowMemoryWithOrWithoutSession) {
+  SecureHttpClient session;
+  SecureHttpClient::oom = true;
+  String body;
+  EXPECT_EQ(pluginhttp::request(&session, "https://example.test/list", "GET", "", {}, body, 256),
+            pluginhttp::LOW_MEMORY);
+  EXPECT_EQ(pluginhttp::requestToFile(nullptr, "https://example.test/list", "GET", "", {}, "/list", 256),
+            pluginhttp::LOW_MEMORY);
+  EXPECT_EQ(SecureHttpClient::sends, 0U);
+  EXPECT_EQ(pluginhttp::request(&session, "http://example.test/list", "GET", "", {}, body, 256), -1);
+  SecureHttpClient::oom = false;
+  SecureHttpClient::replies = {{200, "partial", 1, 0, true, true}};
+  EXPECT_EQ(pluginhttp::requestToFile(&session, "https://example.test/list", "GET", "", {}, "/list", 256),
+            pluginhttp::LOW_MEMORY);
+  EXPECT_FALSE(Storage.files.contains("/list"));
+}
 
 TEST_F(PluginSleepBudget, PickerRefreshReusesInstalledEntriesWithoutRescanning) {
   add("old", manifest, "");

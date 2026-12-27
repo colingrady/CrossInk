@@ -469,6 +469,11 @@ bool HalDisplay::setNativeGray16Levels(const uint8_t (*levels)[3]) { return eink
 
 void HalDisplay::controllerIdle() {
 #ifndef SIMULATOR
+#if FREEINK_DEVICE_X3
+  // Called under RenderLock. Avoid acquiring the shared SD/display bus
+  // (and finishing a pending async refresh) until the driver is due.
+  if (!einkDisplay.needsControllerIdle()) return;
+#endif
   HalSpiBus::Lock spiLock;
   einkDisplay.controllerIdle();
 #endif

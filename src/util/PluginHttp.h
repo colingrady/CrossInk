@@ -17,6 +17,8 @@ class SecureHttpClient;
 // Shared template, token/config storage, and bounded HTTP helpers for plugins.
 namespace pluginhttp {
 
+inline constexpr int LOW_MEMORY = -2;
+
 using Headers = std::vector<std::pair<std::string, std::string>>;
 
 // --- JSON / template helpers ---
@@ -79,7 +81,7 @@ bool validHeaders(const Headers& headers);
 // per-call stack client.
 
 // Collects one checked DRAM buffer, capped at maxResponse. Returns HTTP status
-// (including OAuth polling's 4xx bodies), or -1 on OOM, truncation, or transport failure.
+// (including OAuth polling's 4xx bodies), LOW_MEMORY on TLS allocation failure, or -1 on other failures.
 // responseHeaders (optional) receives the response headers in receive order,
 // duplicates kept. shouldAbort (optional) is polled in every wait loop.
 int request(freeink::SecureHttpClient* session, const std::string& url, const std::string& method,

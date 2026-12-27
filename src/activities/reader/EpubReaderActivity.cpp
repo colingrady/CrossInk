@@ -128,7 +128,7 @@ namespace {
 // a foreground reader build is running (CrossPoint #4524). Call only between
 // parser/build steps, after their storage locks have been released.
 void idleReaderDisplayDuringBuild() {
-#if FREEINK_DEVICE_EEGO_A4
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X3
   display.controllerIdle();
 #endif
 }

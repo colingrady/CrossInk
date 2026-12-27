@@ -801,7 +801,7 @@ void PluginCatalogActivity::startBrowseNow() {
         return;
       }
       if (manifest.fixedListCount == 0) {
-        fail(StrId::STR_FETCH_FEED_FAILED);
+        fail(status == pluginhttp::LOW_MEMORY ? StrId::STR_MEMORY_ERROR : StrId::STR_FETCH_FEED_FAILED);
         return;
       }
     }
@@ -894,7 +894,7 @@ bool PluginCatalogActivity::fetchBrowseResponse() {
     state = State::NO_TOKEN;
     requestUpdate();
   } else {
-    fail(StrId::STR_FETCH_FEED_FAILED);
+    fail(status == pluginhttp::LOW_MEMORY ? StrId::STR_MEMORY_ERROR : StrId::STR_FETCH_FEED_FAILED);
   }
   return false;
 }

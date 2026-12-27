@@ -2344,10 +2344,10 @@ static bool handleSlideSwitch() {
 }
 #endif
 
-// Adapted from Justin Mitchell, CrossPoint #4494. The A4 driver keeps panel
-// power on for 500 ms after a completed refresh, regardless of input activity.
+// Adapted from Justin Mitchell, CrossPoint #4494. The driver times idle
+// from the last refresh, independently of button and touch activity.
 static void idleDisplayWhileAwake() {
-#if FREEINK_DEVICE_EEGO_A4
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X3
   RenderLock lock(RenderLock::Mode::Try);
   if (lock.ownsLock()) display.controllerIdle();
 #endif

@@ -45,6 +45,8 @@
 - On X4 Pro, open the Frontlight drawer faster without flashing the whole screen over a book ([Discussion #1069](https://github.com/uxjulia/CrossInk/discussions/1069) by Colin Grady).
 - Draw the first page sooner with scalable fonts on PSRAM readers, and switch between fonts faster, especially after several fonts have been used ([Discussion #1064](https://github.com/uxjulia/CrossInk/discussions/1064) by Colin Grady).
 - Return to EPUB text pages sooner after closing the reader or Frontlight menu on supported X4 Pro, X4 Classic, and EEGO A4 displays ([Discussion #1072](https://github.com/uxjulia/CrossInk/discussions/1072) by Colin Grady).
+- On X3 readers with a UC8253 display, switch off display power after two idle seconds while keeping the page visible.
+- Show a low-memory message when a secure connection runs out of memory during reading progress sync or plugin catalog browsing.
 
 ### Fixed
 

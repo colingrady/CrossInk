@@ -252,6 +252,7 @@ KOReaderSyncClient::Error readProgressResponse(const std::string& url, JsonDocum
     }
     const int status = http.GET(store, abort);
     complete = http.responseComplete();
+    if (http.outOfMemory()) return Client::LOW_MEMORY;
 #endif
     Client::lastHttpCode = status;
     Client::lastTransportError = status < 0 ? status : 0;
@@ -420,6 +421,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
 
   LOG_DBG("KOSync", "Auth response: %d", httpCode);
 
+  if (http.outOfMemory()) return request.finish(LOW_MEMORY);
   if (httpCode <= 0) {
     http.end();
     return request.finish(NETWORK_ERROR);
@@ -483,6 +485,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
   http.addHeader("Accept", "application/vnd.koreader.v1+json");
   http.addHeader("Content-Type", "application/json");
   const int httpCode = http.sendRequest("POST", body);
+  if (http.outOfMemory()) return request.finish(LOW_MEMORY);
   http.end();
   lastHttpCode = httpCode;
 
@@ -612,10 +615,11 @@ void fillProgressJson(JsonObject item, const KOReaderProgress& progress) {
   }
 }
 
-// PUT `body` as JSON with the account headers; returns the HTTP code (<= 0 on transport errors).
-int putJson(const std::string& url, const std::string& body, KOReaderSyncClient::ShouldAbort shouldAbort = nullptr,
-            void* context = nullptr) {
-  if (shouldAbort && shouldAbort(context)) return -1;
+KOReaderSyncClient::Error putResult(int httpCode);
+
+KOReaderSyncClient::Error putJson(const std::string& url, const std::string& body,
+                                  KOReaderSyncClient::ShouldAbort shouldAbort = nullptr, void* context = nullptr) {
+  if (shouldAbort && shouldAbort(context)) return KOReaderSyncClient::NETWORK_ERROR;
 #ifdef SIMULATOR
   HTTPClient http;
   std::unique_ptr<WiFiClientSecure> secureClient;
@@ -641,7 +645,7 @@ int putJson(const std::string& url, const std::string& body, KOReaderSyncClient:
     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
     KOReaderSyncClient::lastHttpCode = -1;
     KOReaderSyncClient::lastTransportError = -1;
-    return -1;
+    return KOReaderSyncClient::NETWORK_ERROR;
   }
   applyAuthHeaders(http);
   http.addHeader("Content-Type", "application/json");
@@ -661,20 +665,19 @@ int putJson(const std::string& url, const std::string& body, KOReaderSyncClient:
       abort);
   // HTTP 204 has no body even without Content-Length. The transport may
   // otherwise wait for connection close and report an incomplete empty body.
+  if (http.outOfMemory()) return KOReaderSyncClient::LOW_MEMORY;
   const bool complete = http.responseComplete() || (status == 204 && received == 0);
   http.end();
   // An incomplete acknowledgement must never clear pending uploads.
   const int httpCode = complete ? status : -1;
   if (!complete) LOG_ERR("KOSync", "Incomplete or oversized progress acknowledgement");
 #endif
+  LOG_DBG("KOSync", "PUT response: %d", httpCode);
   KOReaderSyncClient::lastHttpCode = httpCode;
   KOReaderSyncClient::lastTransportError = (httpCode < 0) ? httpCode : 0;
-  return httpCode;
+  return putResult(httpCode);
 }
 
-}  // namespace
-
-namespace {
 KOReaderSyncClient::Error putResult(const int httpCode) {
   if (httpCode <= 0) return KOReaderSyncClient::NETWORK_ERROR;
   // Any 2xx accepts the progress. The reference kosync server answers 200,
@@ -708,9 +711,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
     fillProgressJson(doc.to<JsonObject>(), progress);
     serializeJson(doc, body);
   }
-  const int httpCode = putJson(url, body, shouldAbort, context);
-  LOG_DBG("KOSync", "Update progress response: %d", httpCode);
-  return request.finish(putResult(httpCode));
+  return request.finish(putJson(url, body, shouldAbort, context));
 }
 
 KOReaderSyncClient::Error KOReaderSyncClient::updateProgressBatch(std::vector<KOReaderProgress>& items) {
@@ -735,11 +736,10 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgressBatch(std::vector<KO
   LOG_DBG("KOSync", "Batch progress: %u books, %u bytes (heap: %u)", static_cast<unsigned>(count),
           static_cast<unsigned>(body.size()), (unsigned)ESP.getFreeHeap());
   if (insufficientHeap()) return request.finish(LOW_MEMORY);
-  const int httpCode = putJson(url, body);
-  LOG_DBG("KOSync", "Batch progress response: %d", httpCode);
+  const auto result = putJson(url, body);
   // Stock KOSync and older CrossPoint Sync servers: one PUT per book instead.
-  if (httpCode == 404) return request.finish(BATCH_UNSUPPORTED);
-  return request.finish(putResult(httpCode));
+  if (lastHttpCode == 404) return request.finish(BATCH_UNSUPPORTED);
+  return request.finish(result);
 }
 
 namespace {

@@ -19,7 +19,7 @@ inline struct TestHttp {
   std::vector<TestReply> replies;
   std::string url;
   unsigned timeout = 0;
-  bool validUrl = true, connected = false;
+  bool validUrl = true, connected = false, oom = false;
   size_t streamedBytes = 0;
 } testHttp;
 namespace freeink {
@@ -29,6 +29,7 @@ class SecureHttpClient {
   using AbortCallback = std::function<bool()>;
   ~SecureHttpClient() { end(); }
   void end() { testHttp.connected = false; }
+  bool outOfMemory() const { return testHttp.oom; }
   void setInsecure() {}
   void setTimeout(unsigned value) { testHttp.timeout = value; }
   bool begin(const std::string& url) {

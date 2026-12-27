@@ -18,6 +18,7 @@ class SecureHttpClient {
     uint32_t delayMs;
     uint32_t afterDataMs = 0;
     bool pollAbort = true;
+    bool readOom = false;
   };
   struct Sent {
     std::string url, method, body;
@@ -29,6 +30,8 @@ class SecureHttpClient {
   static inline std::vector<uint32_t> timeouts;
   static inline bool connectPollsAbort = true;
   static inline bool aborted = false;
+  static inline bool oom = false;
+  bool outOfMemory() const { return oom; }
   void setUserAgent(const char*) {}
   void setInsecure() {}
   void setTimeout(uint32_t ms) { timeouts.push_back(ms); }
@@ -39,7 +42,7 @@ class SecureHttpClient {
   }
   // Polls cancellation like the SDK's handshake; DNS/TCP time is not modeled.
   bool connect(const AbortCallback& shouldAbort = nullptr) {
-    return !connectPollsAbort || !(shouldAbort && shouldAbort());
+    return !oom && (!connectPollsAbort || !(shouldAbort && shouldAbort()));
   }
   void addHeader(const std::string&, const std::string&) {}
   int sendRequest(const char* method, const uint8_t* body, size_t len, const DataCallback& onData,
@@ -60,6 +63,7 @@ class SecureHttpClient {
       return r.status;
     }
     if (!r.body.empty() && !onData(reinterpret_cast<const uint8_t*>(r.body.data()), r.body.size())) return -1;
+    oom = r.readOom;
     fakeNow += r.afterDataMs;
     return r.status;
   }

@@ -19,26 +19,28 @@
 namespace {
 constexpr size_t MAX_TOKEN_FILE_SIZE = 2 * 1024;
 
-// Resolves the caller's reused TLS session (or `tmp`) into a configured,
-// connected client, or nullptr if initialization or the connection failed.
-freeink::SecureHttpClient* openClient(freeink::SecureHttpClient* session, freeink::SecureHttpClient& tmp,
-                                      const std::string& url, const pluginhttp::Headers& headers, uint32_t timeoutMs,
-                                      const std::function<bool()>& shouldAbort) {
-  freeink::SecureHttpClient& http = session ? *session : tmp;
-  if ((shouldAbort && shouldAbort()) || !pluginhttp::validHeaders(headers)) return nullptr;
+// A reused client can retain the previous HTTPS error across plain HTTP.
+bool tlsOutOfMemory(const freeink::SecureHttpClient& http, const std::string& url) {
+  return http.outOfMemory() && strncasecmp(url.c_str(), "https://", 8) == 0;
+}
+
+int openClient(freeink::SecureHttpClient& http, const std::string& url, const pluginhttp::Headers& headers,
+               uint32_t timeoutMs, const std::function<bool()>& shouldAbort) {
+  if ((shouldAbort && shouldAbort()) || !pluginhttp::validHeaders(headers)) return -1;
   http.setUserAgent("CrossInk");
   // Same trust posture as every other SecureNet consumer: no CA bundle ships
   // with the transport, so verification is skipped; traffic stays encrypted.
   http.setInsecure();
   http.setTimeout(timeoutMs);
-  if (!http.begin(url) || !http.connect(shouldAbort)) {
+  if (!http.begin(url)) return -1;
+  if (!http.connect(shouldAbort)) {
     LOG_ERR("PHTP", "Plugin connection failed");
-    return nullptr;
+    return tlsOutOfMemory(http, url) ? pluginhttp::LOW_MEMORY : -1;
   }
-  if (shouldAbort && shouldAbort()) return nullptr;
+  if (shouldAbort && shouldAbort()) return -1;
   // Copy headers only after TLS setup has released its temporary allocations.
   for (const auto& h : headers) http.addHeader(h.first, h.second);
-  return &http;
+  return 0;
 }
 }  // namespace
 
@@ -247,9 +249,8 @@ int request(freeink::SecureHttpClient* session, const std::string& url, const st
   };
   WifiPowerSaveGuard psGuard;
   freeink::SecureHttpClient tmp;
-  freeink::SecureHttpClient* httpPtr = openClient(session, tmp, escapedUrl, headers, timeoutMs, abort);
-  if (!httpPtr) return -1;
-  freeink::SecureHttpClient& http = *httpPtr;
+  freeink::SecureHttpClient& http = session ? *session : tmp;
+  if (const int error = openClient(http, escapedUrl, headers, timeoutMs, abort)) return error;
 
   out.remove(0);
   size_t reserved = 0;
@@ -274,10 +275,11 @@ int request(freeink::SecureHttpClient* session, const std::string& url, const st
   if (responseHeaders) *responseHeaders = http.getHeaders();
   // Error statuses still return their body: OAuth device-code polling carries
   // its state ("authorization_pending") in 4xx response bodies.
-  if (overflow || status < 0 || !http.responseComplete()) {
+  const bool oom = tlsOutOfMemory(http, escapedUrl);
+  if (oom || overflow || status < 0 || !http.responseComplete()) {
     LOG_ERR("PHTP", "API request failed: status=%d overflow=%d complete=%d %s", status, overflow,
             http.responseComplete(), url.c_str());
-    return -1;
+    return oom ? LOW_MEMORY : -1;
   }
   return status;
 }
@@ -302,9 +304,8 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
   };
   WifiPowerSaveGuard psGuard;
   freeink::SecureHttpClient tmp;
-  freeink::SecureHttpClient* httpPtr = openClient(session, tmp, escapedUrl, headers, timeoutMs, abort);
-  if (!httpPtr) return -1;
-  freeink::SecureHttpClient& http = *httpPtr;
+  freeink::SecureHttpClient& http = session ? *session : tmp;
+  if (const int error = openClient(http, escapedUrl, headers, timeoutMs, abort)) return error;
 
   int status = -1;
   bool writeOk = true;
@@ -330,11 +331,12 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
     writeOk = file.close() && writeOk;
     // Closed before publishing or removing the destination.
   }
-  if (!writeOk || status < 0 || !http.responseComplete()) {
+  const bool oom = tlsOutOfMemory(http, escapedUrl);
+  if (oom || !writeOk || status < 0 || !http.responseComplete()) {
     LOG_ERR("PHTP", "API request (to file) failed: status=%d writeOk=%d complete=%d %s", status, writeOk,
             http.responseComplete(), url.c_str());
     Storage.remove(destPath);
-    return -1;
+    return oom ? LOW_MEMORY : -1;
   }
   return status;
 }
