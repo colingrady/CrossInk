@@ -1395,7 +1395,13 @@ cache reset. Reading progress is kept.
 
 ## `section.bin`
 
-### Version 140 (current development)
+### Version 141 (current development)
+
+Complete sections use 141 and suspended sections use `0xA8`. Both rebuild
+automatically so EPUB text transforms preserve Vietnamese uppercase and
+lowercase vowels and their tone marks. The page payload is unchanged.
+
+### Version 140
 
 Complete sections use 140 and suspended sections use `0xA7`. The indent byte
 stores the full paragraph indentation choice. Both caches rebuild automatically

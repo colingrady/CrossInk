@@ -975,6 +975,12 @@ bool isDropCapPunctuation(const uint32_t cp) {
          (cp >= 0x3008 && cp <= 0x3011);
 }
 
+// Vietnamese horn vowels in Latin Extended-B and precomposed tone-marked
+// vowels in Latin Extended Additional have adjacent, same-width case pairs.
+bool isVietnameseCasePair(const uint32_t cp) {
+  return (cp >= 0x1A0 && cp <= 0x1A1) || (cp >= 0x1AF && cp <= 0x1B0) || (cp >= 0x1EA0 && cp <= 0x1EF9);
+}
+
 // Covers Latin, Greek and Cyrillic. Uppercase keeps letters with no
 // single-codepoint uppercase form (such as ß) unchanged.
 uint32_t toUpperPublisher(const uint32_t cp) {
@@ -987,6 +993,10 @@ uint32_t toUpperPublisher(const uint32_t cp) {
     const bool oddAligned = (cp >= 0x139 && cp <= 0x148) || (cp >= 0x179 && cp <= 0x17E);
     if (cp == 0x131 || cp == 0x138 || cp == 0x149 || cp == 0x17F) return cp;
     return (cp % 2 == (oddAligned ? 0u : 1u)) ? cp - 1 : cp;
+  }
+  if (isVietnameseCasePair(cp)) {
+    // U+01AF (Ư) is the sole odd uppercase in these ranges.
+    return cp == 0x1B0 || (cp != 0x1AF && cp % 2 == 1) ? cp - 1 : cp;
   }
   if (cp == 0x3AC) return 0x386;  // Greek accented
   if (cp >= 0x3AD && cp <= 0x3AF) return cp - 0x25;
@@ -1022,8 +1032,8 @@ void advanceCapitalizePending(const char* word, bool& capitalizePending) {
 }
 
 bool isCasedLetter(uint32_t cp) {
-  return isAlphabetic(cp) || (cp >= 0x391 && cp <= 0x3CE) || cp == 0x386 || (cp >= 0x388 && cp <= 0x38A) ||
-         cp == 0x38C || cp == 0x38E || cp == 0x38F;
+  return isAlphabetic(cp) || isVietnameseCasePair(cp) || (cp >= 0x391 && cp <= 0x3CE) || cp == 0x386 ||
+         (cp >= 0x388 && cp <= 0x38A) || cp == 0x38C || cp == 0x38E || cp == 0x38F;
 }
 
 // Discretionary breaks and combining marks do not end a cased word.
@@ -1079,6 +1089,8 @@ int applyTextTransform(char* word, const CssTextTransform transform, bool& capit
       // mapping independent of the hyphenation dictionary's normalization.
       if (cp == 0x130)
         mapped = 'i';
+      else if (isVietnameseCasePair(cp))
+        mapped = cp == 0x1AF || (cp != 0x1B0 && cp % 2 == 0) ? cp + 1 : cp;
       else if (cp == 0x3A3 && precedingLetter && !followsWithLetter(in))
         mapped = 0x3C2;  // Greek final sigma
       else

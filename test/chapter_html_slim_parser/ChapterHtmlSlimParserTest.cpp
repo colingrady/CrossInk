@@ -4598,6 +4598,40 @@ TEST_F(ChapterHtmlSlimParserTest, LowercaseSigmaContinuesOnlyInsideTheSameCompac
   EXPECT_EQ(table.lastWordForCase(), nullptr);
 }
 
+TEST_F(ChapterHtmlSlimParserTest, VietnamesePublisherCaseTransformsPreserveToneMarks) {
+  constexpr auto fixture = R"EPUB(<html><body>
+  <h1 class="chapter"><span><a id="chapter"><span><span>Chương I</span></span></a><span><span/></span></span></h1>
+  <p style="text-transform: uppercase">ơ ư ă đ ế ề ể ễ ệ ấ ầ ẩ ẫ ậ ắ ằ ẳ ẵ ặ ớ ờ ở ỡ ợ ứ ừ ử ữ ự ỵ</p>
+  <p style="text-transform: lowercase">Ơ Ư Ă Đ Ế Ề Ể Ễ Ệ Ấ Ầ Ẩ Ẫ Ậ Ắ Ằ Ẳ Ẵ Ặ Ớ Ờ Ở Ỡ Ợ Ứ Ừ Ử Ữ Ự Ỵ</p>
+  <p style="text-transform: capitalize">ương ờn ẩng</p>
+  <p style="text-transform: uppercase">u&#x31B; o&#x31B;&#x301;</p>
+  <p>Chương I</p>
+  </body></html>)EPUB";
+  cssParser.rulesBySelector_[".chapter"] = CssParser::parseInlineStyle("text-transform: uppercase");
+  renderer.textAdvancePerChar = 4;
+  std::vector<std::string> words;
+  parser.completePageFn = [&](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t, uint32_t) {
+    for (const auto& element : page->elements) {
+      if (element->getTag() != TAG_PageLine) continue;
+      const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+      for (size_t i = 0; i < block.wordCount(); ++i) {
+        if (block.wordText(i) != std::string_view(" ")) words.emplace_back(block.wordText(i));
+      }
+    }
+  };
+  Storage.files[filepath] = fixture;
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  std::string actual;
+  for (const auto& word : words) {
+    if (!actual.empty()) actual += ' ';
+    actual += word;
+  }
+  EXPECT_EQ(actual,
+            "CHƯƠNG I Ơ Ư Ă Đ Ế Ề Ể Ễ Ệ Ấ Ầ Ẩ Ẫ Ậ Ắ Ằ Ẳ Ẵ Ặ Ớ Ờ Ở Ỡ Ợ Ứ Ừ Ử Ữ Ự Ỵ "
+            "ơ ư ă đ ế ề ể ễ ệ ấ ầ ẩ ẫ ậ ắ ằ ẳ ẵ ặ ớ ờ ở ỡ ợ ứ ừ ử ữ ự ỵ "
+            "Ương Ờn Ẩng Ư Ớ Chương I");
+}
+
 TEST_F(ChapterHtmlSlimParserTest, TextTransformInheritsAndPreservesInlineWordBoundaries) {
   constexpr auto fixture = R"EPUB(<html><body>
   <div class="cap"><p>“chapter&#160;one&#8239;two <span style="text-transform: none">foo</span>bar</p>

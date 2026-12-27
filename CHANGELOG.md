@@ -48,6 +48,7 @@
 
 ### Fixed
 
+- Preserve Vietnamese accented letters when EPUB publisher styling converts text to uppercase or lowercase.
 - Show the saved EPUB chapter consistently when opening Dashboard Home.
 - Keep unrelated authors with similar names separate in the Library, including Cyrillic names (#1055).
 - Give longer translated button labels more room in the Lyra themes (adapted from CrossPoint #4956).
