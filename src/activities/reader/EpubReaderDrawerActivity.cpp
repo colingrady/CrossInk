@@ -2770,7 +2770,10 @@ void EpubReaderDrawerActivity::renderPreviewContents(const ReaderSettingsDraft& 
 }
 
 void EpubReaderDrawerActivity::renderPreviewText(const ReaderSettingsDraft& previewSettings, const int previewFontId) {
-  const GfxRenderer::TextDarknessScope darkness(renderer, previewSettings.textDarkness);
+  const GfxRenderer::TextDarknessScope darkness(
+      renderer,
+      ReaderUtils::ReaderRefreshScope::softwareDarkness(
+          previewSettings.textDarkness, ReaderUtils::ReaderRefreshScope::text(previewSettings.twoToneTextAA)));
   if (CROSSINK_APP_READER_SAMPLE_PREVIEW) {
     renderSamplePreviewText(previewSettings, previewFontId);
     return;
@@ -2935,6 +2938,7 @@ void EpubReaderDrawerActivity::renderPreviewWithAntiAliasing(const int previewFo
 
   const ReaderSettingsDraft previewSettings = draft;
 #if FREEINK_DEVICE_EEGO_A4
+  const GfxRenderer::TextDarknessScope darkness(renderer, previewSettings.textDarkness);
   const ReaderUtils::ReaderRefreshScope refresh(renderer,
                                                 ReaderUtils::ReaderRefreshScope::text(previewSettings.twoToneTextAA));
 #endif

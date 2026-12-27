@@ -59,6 +59,13 @@ class HalDisplay {
 #if FREEINK_DEVICE_EEGO_A4
   // Returns the saved median VCOM, or zero when the previous value was kept.
   uint8_t calibrateVcom();
+  void prepareReaderPower();
+  void setTextDarkness(uint8_t level, bool singleTone) {
+    einkDisplay.setTextDarkness(singleTone ? level : 0);
+    directGrayText = singleTone && level == 0;
+  }
+  // RenderLock protects the returned planes until the next controller idle call.
+  uint8_t* nextGrayPage(size_t bytes) { return einkDisplay.nextGrayPage(bytes); }
 #endif
 
   // Display dimensions
@@ -194,6 +201,11 @@ class HalDisplay {
 #if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
   bool smoothedPageShown = false;
   bool pageCleanOwed = false;
+#endif
+#if FREEINK_DEVICE_EEGO_A4
+  bool grayMayNeedCorrection = false;
+  bool directGrayText = false;
+  void finishGrayCorrection();
 #endif
   void rejectPlainUiBaseline();
 #ifndef SIMULATOR

@@ -1101,6 +1101,13 @@ void TxtReaderActivity::renderPage() {
   const ReaderUtils::ReaderRefreshScope readerRefresh(renderer,
                                                       ReaderUtils::ReaderRefreshScope::text(SETTINGS.twoToneTextAA));
 
+#if FREEINK_DEVICE_EEGO_A4
+  if (SETTINGS.textAntiAliasing && renderer.supportsTextGrayscale() && !renderer.isDisplayInverted())
+    display.prepareReaderPower();
+  const GfxRenderer::TextDarknessScope coverage(
+      renderer, ReaderUtils::ReaderRefreshScope::softwareDarkness(
+                    SETTINGS.textDarkness, ReaderUtils::ReaderRefreshScope::text(SETTINGS.twoToneTextAA)));
+#endif
   // BW rendering
   renderLines();
   renderStatusBar();

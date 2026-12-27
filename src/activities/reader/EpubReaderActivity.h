@@ -651,7 +651,7 @@ class EpubReaderActivity final : public Activity {
   void openSearchResultsList();
   void captureSearchOrigin();
   void returnToSearchOrigin();
-  void renderStatusBar(bool onlyChapterCountBars = false) const;
+  void renderStatusBar(bool onlyChapterCountBars = false, int predictedPage = -1) const;
   void refreshChapterCountStatusBars();
   int lastPresentedSpine = -1;
   int lastPresentedPage = -1;
@@ -661,7 +661,7 @@ class EpubReaderActivity final : public Activity {
   void renderIdle() override;
   void refreshChapterGroupEstimate(uint16_t viewportWidth, uint16_t viewportHeight);
   bool resolveChapterGroupPageProgress(int& currentPage, int& pageCount, float& chapterProgress,
-                                       bool& pageCountEstimated) const;
+                                       bool& pageCountEstimated, int predictedPage = -1) const;
   bool isNavigationLink(const std::string& href);
   std::optional<bool> probeNavigationDocument(int spineIndex);
   int resolvePageLinkSpine(const std::string& href) const;

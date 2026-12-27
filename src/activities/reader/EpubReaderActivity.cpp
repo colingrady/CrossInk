@@ -9994,7 +9994,9 @@ void EpubReaderActivity::prepareForOverlayClose() {
   // Legacy SD bitmap fonts read a whole style in one uncancellable batch.
   if (renderer.isSdCardFont(fontId) && !sdFontSystem.hasResidentScalableFamily(SETTINGS.sdFontFamilyName)) return;
   const ReaderViewportLayout layout = computeReaderViewportLayout(renderer, automaticPageTurnActive);
-  const GfxRenderer::TextDarknessScope darkness(renderer, SETTINGS.textDarkness);
+  const GfxRenderer::TextDarknessScope darkness(
+      renderer, ReaderUtils::ReaderRefreshScope::softwareDarkness(
+                    SETTINGS.textDarkness, ReaderUtils::ReaderRefreshScope::text(SETTINGS.twoToneTextAA)));
   preparedPageData.reset();
   preparedTextPage.reset();
   prerenderTextPage(section->currentPage, fontId, layout.marginTop, layout.marginLeft);
@@ -10006,7 +10008,6 @@ void EpubReaderActivity::prepareForOverlayClose() {
 bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fontId, const int orientedMarginTop,
                                         const int orientedMarginRight, const int orientedMarginBottom,
                                         const int orientedMarginLeft, const bool updatePanel) {
-  const GfxRenderer::TextDarknessScope darkness(renderer, SETTINGS.textDarkness);
 #if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
   // Log after presentation so serial output does not delay the first pixels.
   // The final stage includes AA rendering, upload, panel waits and history.
@@ -10045,12 +10046,23 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
   const bool pageHasImages = page->hasImages();
   const auto refreshContent = pageHasImages ? GfxRenderer::RefreshContent::Image
                                             : ReaderUtils::ReaderRefreshScope::text(SETTINGS.twoToneTextAA);
+  const GfxRenderer::TextDarknessScope darkness(renderer, SETTINGS.textDarkness);
   const ReaderUtils::ReaderRefreshScope readerRefresh(renderer, refreshContent, updatePanel);
+#if FREEINK_DEVICE_EEGO_A4
+  const GfxRenderer::TextDarknessScope coverage(
+      renderer, updatePanel ? ReaderUtils::ReaderRefreshScope::softwareDarkness(SETTINGS.textDarkness, refreshContent)
+                            : SETTINGS.textDarkness);
+#endif
   const bool foregroundBlack = ReaderUtils::readerForegroundBlack();
   bool needsImageGrayscale = !renderer.isDisplayInverted() && SETTINGS.imageGrayscale && pageHasImages;
   bool needsTextGrayscale = renderer.supportsTextGrayscale() && SETTINGS.textAntiAliasing && foregroundBlack &&
                             page->hasText() &&
                             !sdFontSystem.fontUsesMonochromeRaster(renderer, fontId, SETTINGS.sdFontFamilyName);
+#if FREEINK_DEVICE_EEGO_A4
+  if (updatePanel && needsTextGrayscale && !pageHasImages && !pendingManualPageTurns.hasPending() &&
+      !renderer.isDisplayInverted())
+    display.prepareReaderPower();
+#endif
   const int contentBottom = renderer.getScreenHeight() - orientedMarginBottom;
 
 #if CROSSINK_EPUB_PRERENDER
@@ -10537,6 +10549,25 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
         section->currentPage + 1 < section->pageCount && !renderer.isDisplayInverted()) {
       idlePrerenderFontsReady = fcm && !fcm->isScalableFont(fontId);
       idlePrerender = prerenderKey(section->currentPage + 1, fontId, orientedMarginTop, orientedMarginLeft);
+    }
+#endif
+#if FREEINK_DEVICE_EEGO_A4
+    // The busy callback runs inside the driver. Only publish after it returns
+    // and the visible frame has been committed. A different clock, highlight
+    // or navigation target is safe: the driver compares the full page first.
+    if (next.ran && preparedTextPage && preparedTextPage->page == next.target && !SETTINGS.textDarkness &&
+        !SETTINGS.twoToneTextAA && !SETTINGS.ruledLines && !pendingManualPageTurns.hasPending() && !relayoutWindow &&
+        !searchPreview && deferredRefreshCountdown > 1) {
+      const size_t bytes = deferredGrayscalePlanes.bytes;
+      if (auto* planes = display.nextGrayPage(bytes)) {
+        memcpy(planes, prerenderBw.get(), bytes);
+        memcpy(planes + bytes, deferredGrayscalePlanes.lsb.get(), bytes);
+        memcpy(planes + 2 * bytes, deferredGrayscalePlanes.msb.get(), bytes);
+        renderer.beginStripTarget(planes, 0, renderer.getDisplayHeight());
+        renderStatusBar(false, next.target);
+        renderer.endStripTarget();
+        LOG_DBG("ERS", "Queued A4 gray page %d", next.target);
+      }
     }
 #endif
     if (prerenderHit) LOG_DBG("ERS", "Presented prerendered text for page %d", section->currentPage);
@@ -11178,7 +11209,7 @@ void EpubReaderActivity::refreshChapterCountStatusBars() {
   LOG_DBG("ERS", "Refreshed chapter page count: spine=%d page=%d", currentSpineIndex, section->currentPage);
 }
 
-void EpubReaderActivity::renderStatusBar(const bool onlyChapterCountBars) const {
+void EpubReaderActivity::renderStatusBar(const bool onlyChapterCountBars, int predictedPage) const {
   if (!statusBarVisible || (!section && !relayoutWindow)) return;
 #if !CROSSINK_APP_CAP_TOUCH
   // Search uses the book's existing pagination. Full-height button hints can
@@ -11217,7 +11248,7 @@ void EpubReaderActivity::renderStatusBar(const bool onlyChapterCountBars) const 
   const int estimatedPageCount =
       preview ? (hasSnapshot ? last.total : cachedChapterTotalPageCount) : section->estimatedTotalPages();
   const int page = preview ? std::clamp(cachedChapterPageNumber + delta, 0, std::max(0, estimatedPageCount - 1))
-                           : section->currentPage;
+                           : (predictedPage >= 0 ? predictedPage : section->currentPage);
   const float sectionProgress = estimatedPageCount > 0 ? static_cast<float>(page) / estimatedPageCount : 0.0f;
   int currentPage = page + 1;
   int pageCount = estimatedPageCount;
@@ -11236,8 +11267,11 @@ void EpubReaderActivity::renderStatusBar(const bool onlyChapterCountBars) const 
                                                  EpubDisplayProgress::pageEndFraction(page, estimatedPageCount)) *
                              100.0f;
   } else if (!activeFootnotePreview) {
-    bookProgress = getDisplayBookProgressPercent();
-    resolveChapterGroupPageProgress(currentPage, pageCount, chapterProgress, pageCountEstimated);
+    bookProgress = predictedPage >= 0 ? epub->calculateProgress(currentSpineIndex, EpubDisplayProgress::pageEndFraction(
+                                                                                       page, estimatedPageCount)) *
+                                            100.0f
+                                      : getDisplayBookProgressPercent();
+    resolveChapterGroupPageProgress(currentPage, pageCount, chapterProgress, pageCountEstimated, predictedPage);
   }
 
   const auto topBar = SETTINGS.readerStatusBar(ReaderStatusBarPosition::Top);
@@ -11322,7 +11356,7 @@ void EpubReaderActivity::renderStatusBar(const bool onlyChapterCountBars) const 
   }
   content.bookTitle = bookTitle;
   content.chapterTitle = chapterTitle.c_str();
-  if (!preview && !activeFootnotePreview) {
+  if (predictedPage < 0 && !preview && !activeFootnotePreview) {
     displayedProgress = {currentSpineIndex, page,         estimatedPageCount,  currentPage,
                          pageCount,         bookProgress, getSummaryTimeLeft()};
   }
@@ -11471,7 +11505,7 @@ void EpubReaderActivity::refreshChapterGroupEstimate(const uint16_t viewportWidt
 }
 
 bool EpubReaderActivity::resolveChapterGroupPageProgress(int& currentPage, int& pageCount, float& chapterProgress,
-                                                         bool& pageCountEstimated) const {
+                                                         bool& pageCountEstimated, int predictedPage) const {
   if (!chapterGroupEstimate.valid || !section || chapterGroupEstimate.currentSpineIndex != currentSpineIndex) {
     return false;
   }
@@ -11501,7 +11535,9 @@ bool EpubReaderActivity::resolveChapterGroupPageProgress(int& currentPage, int& 
   const uint64_t groupedTotalUnits = knownImageUnits + knownNonImageUnits + unknownUnits;
   const uint64_t groupedCurrentUnits =
       chapterGroupEstimate.precedingKnownImageUnits + chapterGroupEstimate.precedingKnownNonImageUnits +
-      precedingUnknownUnits + (static_cast<uint64_t>(section->currentPage) + 1U) * PageCountEstimator::kUnitsPerPage;
+      precedingUnknownUnits +
+      (static_cast<uint64_t>(predictedPage >= 0 ? predictedPage : section->currentPage) + 1U) *
+          PageCountEstimator::kUnitsPerPage;
   const uint64_t groupedTotal = groupedTotalUnits / PageCountEstimator::kUnitsPerPage;
   const uint64_t groupedCurrent = groupedCurrentUnits / PageCountEstimator::kUnitsPerPage;
   pageCount = static_cast<int>(std::min<uint64_t>(PageCountEstimator::kMaxPages, std::max<uint64_t>(1, groupedTotal)));

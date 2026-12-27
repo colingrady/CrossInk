@@ -4139,6 +4139,9 @@ void GfxRenderer::setReaderRefresh(RefreshContent content) const {
   display.setReaderRefresh(content != RefreshContent::Ui);
   if (checkReaderOnlyWaveform && combinesGrayscaleBase()) display.setReaderRefresh(false);
   display.setOverlayFullTone(image || content == RefreshContent::TwoToneText);
+#if FREEINK_DEVICE_EEGO_A4
+  display.setTextDarkness(getTextDarkness(), content == RefreshContent::Text);
+#endif
 #else
   (void)content;
 #endif

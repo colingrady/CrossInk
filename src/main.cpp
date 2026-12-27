@@ -1168,11 +1168,27 @@ bool handleX4ProHomeKeyShortcuts() {
 }  // namespace
 constexpr char SLEEP_FRAME_FILE[] = "/.crosspoint/sleep_frame.bin";
 
+#if FREEINK_DEVICE_EEGO_A4
+// An old or incomplete snapshot cannot prove what is on the glass. A
+// deep-sleep-only checksum binds the saved pixels to their physical polarity.
+RTC_DATA_ATTR static uint32_t a4SleepFrameCrc = 0;
+
+static uint32_t a4FrameCrc() {
+  return uzlib_crc32(display.getFrameBuffer(), display.getBufferSize(), display.isInverted() ? 1 : 0);
+}
+#endif
+
 static void saveSleepFrameBuffer() {
   HalFile file;
   if (!Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file)) return;
+#if FREEINK_DEVICE_EEGO_A4
+  const bool saved =
+      file.write(renderer.getFrameBuffer(), renderer.getBufferSize()) == renderer.getBufferSize() && file.sync();
+  if (file.close() && saved) a4SleepFrameCrc = a4FrameCrc();
+#else
   file.write(renderer.getFrameBuffer(), renderer.getBufferSize());
   file.close();
+#endif
 }
 
 static bool loadSleepFrameBuffer(bool consume = true) {
@@ -1463,7 +1479,13 @@ static void sleepWithChargingPreparation(SleepRequest request) {
 
   // Refreshes are synchronous; display.deepSleep() also finishes pending
   // display work and power-off, so an extra settle delay serves no purpose.
-  if (!cableBoot && isQuickResumeSleep) {
+#if FREEINK_DEVICE_EEGO_A4
+  a4SleepFrameCrc = 0;
+  const bool saveQuickResume = isQuickResumeSleep && monochromeSleepFrame;
+#else
+  const bool saveQuickResume = isQuickResumeSleep;
+#endif
+  if (!cableBoot && saveQuickResume) {
     saveSleepFrameBuffer();
   } else if (!cableBoot) {
     if (Storage.exists(SLEEP_FRAME_FILE)) {
@@ -2133,7 +2155,11 @@ void setup() {
           x3WakeNeedsRefresh = false;
         }
 #ifndef SIMULATOR
-        else if (display.restoreVisibleFrame()) {
+        else if (
+#if FREEINK_DEVICE_EEGO_A4
+            a4SleepFrameCrc && a4SleepFrameCrc == a4FrameCrc() &&
+#endif
+            display.restoreVisibleFrame()) {
           // Quick Resume left this exact frame on the glass. Rebuild the panel's
           // old-image plane so the first Home/reader paint only drives changed
           // pixels, including removal of the sleep moon.
@@ -2522,8 +2548,8 @@ void loop() {
                                  || slideSwitchChanged
 #endif
                                  || halTiltSensor.hadActivity();
-  // Match upstream after all input sources have been sampled, before shortcut returns.
-  idleDisplayWhileAwake();
+  // Dispatch waiting input before any speculative A4 upload or correction.
+  if (!userInputReceived) idleDisplayWhileAwake();
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();

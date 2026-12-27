@@ -11,6 +11,15 @@ namespace ReaderUtils {
 class ReaderRefreshScope {
  public:
   using Content = GfxRenderer::RefreshContent;
+  // A4 single-gray text uses the panel waveform. Never also darken the masks.
+  static uint8_t softwareDarkness(uint8_t level, Content content) {
+#if FREEINK_DEVICE_EEGO_A4 && !defined(SIMULATOR)
+    if (content == Content::Text) return 0;
+#else
+    (void)content;
+#endif
+    return level;
+  }
   static Content text(bool twoTone) { return twoTone ? Content::TwoToneText : Content::Text; }
 
   explicit ReaderRefreshScope(const GfxRenderer& renderer, Content content = Content::Text, bool updatePanel = true)

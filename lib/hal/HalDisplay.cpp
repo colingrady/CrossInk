@@ -88,6 +88,9 @@ void HalDisplay::beginHardwareOnIndependentBus() {
 #endif
   if (gpio.deviceIsX3()) einkDisplay.setDisplayX3();
   einkDisplay.begin();
+#if FREEINK_DEVICE_EEGO_A4
+  einkDisplay.enableDirectGray();
+#endif
   hardwareReady = true;
 }
 
@@ -116,6 +119,17 @@ void HalDisplay::begin(bool seamless) {
 }
 
 #if FREEINK_DEVICE_EEGO_A4
+void HalDisplay::prepareReaderPower() {
+  HalSpiBus::Lock spiLock;
+  if (!einkDisplay.isRefreshPending() && !einkDisplay.isRefreshBusy()) einkDisplay.preparePowerOn();
+}
+
+// A split turn can still owe an erase pass when an immediate menu, image
+// or sleep paint takes over. Finish it before replacing the driver's base.
+void HalDisplay::finishGrayCorrection() {
+  if (grayMayNeedCorrection) controllerIdle();
+}
+
 uint8_t HalDisplay::calibrateVcom() {
   HalSpiBus::Lock spiLock;
   return einkDisplay.calibrateVcom();
@@ -147,6 +161,9 @@ EInkDisplay::RefreshMode convertRefreshMode(HalDisplay::RefreshMode mode) {
 }
 
 void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen) {
+#if FREEINK_DEVICE_EEGO_A4
+  finishGrayCorrection();
+#endif
   HalSpiBus::Lock spiLock;
 
   if (gpio.deviceIsX3() && mode == RefreshMode::HALF_REFRESH) {
@@ -180,6 +197,9 @@ void HalDisplay::displayMenuOverPage(const bool turnOffScreen) {
 #endif
 
 void HalDisplay::displayWindow(uint16_t x, uint16_t y, uint16_t width, uint16_t height, bool turnOffScreen) {
+#if FREEINK_DEVICE_EEGO_A4
+  finishGrayCorrection();
+#endif
   rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   einkDisplay.displayWindow(x, y, width, height, turnOffScreen);
@@ -202,6 +222,9 @@ bool HalDisplay::supportsMonochromeProgressWindow() const {
 bool HalDisplay::canUpdateGrayscaleWindow() const { return einkDisplay.canUpdateGrayscaleWindow(); }
 
 bool HalDisplay::displayGrayscaleWindow(uint16_t x, uint16_t y, uint16_t width, uint16_t height) {
+#if FREEINK_DEVICE_EEGO_A4
+  finishGrayCorrection();
+#endif
   HalSpiBus::Lock spiLock;
 #if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
   const bool smoothedPage = smoothedPageShown;
@@ -215,6 +238,9 @@ bool HalDisplay::displayGrayscaleWindow(uint16_t x, uint16_t y, uint16_t width, 
 }
 
 void HalDisplay::setInverted(bool inverted) {
+#if FREEINK_DEVICE_EEGO_A4
+  if (inverted != einkDisplay.isInverted()) finishGrayCorrection();
+#endif
   HalSpiBus::Lock spiLock;
   if (einkDisplay.isInverted() != inverted) rejectPlainUiBaseline();
   einkDisplay.setInverted(inverted);
@@ -245,6 +271,9 @@ bool HalDisplay::tryStartBootLogo() {
 #endif
 
 void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
+#if FREEINK_DEVICE_EEGO_A4
+  finishGrayCorrection();
+#endif
   rejectPlainUiBaseline();
   if (gpio.deviceIsX3() && mode == RefreshMode::HALF_REFRESH) {
     einkDisplay.requestResync(1);
@@ -280,6 +309,9 @@ HalDisplay::GrayscaleCapabilities HalDisplay::grayscaleCapabilities(GrayscaleMod
 bool HalDisplay::supportsAsyncGrayscaleBase() const { return grayscaleCapabilities().asyncBase; }
 
 bool HalDisplay::displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback, bool turnOffScreen) {
+#if FREEINK_DEVICE_EEGO_A4
+  finishGrayCorrection();
+#endif
   rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   if (gpio.deviceIsX3() && fallback == HALF_REFRESH) einkDisplay.requestResync(1);
@@ -287,6 +319,9 @@ bool HalDisplay::displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback, 
 }
 
 void HalDisplay::refreshDisplay(HalDisplay::RefreshMode mode, bool turnOffScreen) {
+#if FREEINK_DEVICE_EEGO_A4
+  finishGrayCorrection();
+#endif
   rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
 
@@ -354,6 +389,9 @@ bool HalDisplay::displayRetainedGrayscaleOverlay(uint16_t x, uint16_t y, uint16_
 bool HalDisplay::isInverted() const { return einkDisplay.isInverted(); }
 
 void HalDisplay::deepSleep() {
+#if FREEINK_DEVICE_EEGO_A4
+  finishGrayCorrection();
+#endif
   rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   einkDisplay.deepSleep();
@@ -370,6 +408,10 @@ void HalDisplay::copyGrayscaleBuffers(const uint8_t* lsbBuffer, const uint8_t* m
 }
 
 void HalDisplay::displayGrayscaleBase(RefreshMode fallback, bool turnOffScreen) {
+#if FREEINK_DEVICE_EEGO_A4
+  // A consecutive Direct Gray turn accounts for pending erasure itself.
+  if (!directGrayText || fallback != FAST_REFRESH || einkDisplay.isInverted()) finishGrayCorrection();
+#endif
   rejectPlainUiBaseline();
   // X3: a HALF or FULL fallback means the caller wants a clean base (e.g. the
   // sleep cover, a full-screen swap from arbitrary prior content). Without
@@ -400,6 +442,10 @@ void HalDisplay::displayGrayBuffer(bool turnOffScreen) {
   rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   einkDisplay.displayGrayBuffer(turnOffScreen);
+#if FREEINK_DEVICE_EEGO_A4
+  // A pending erase blocks window updates. Avoid preloading a page on exit.
+  grayMayNeedCorrection = !einkDisplay.canUpdateGrayscaleWindow();
+#endif
 #if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
   // Only combined text AA needs a clean on exit. The separate grayscale
   // fallback still runs when the driver cannot allocate its AA buffers.
@@ -447,6 +493,9 @@ bool HalDisplay::supportsDeferredGrayscaleBase() const {
 }
 
 bool HalDisplay::displayGrayscaleBaseAsync(RefreshMode fallback) {
+#if FREEINK_DEVICE_EEGO_A4
+  finishGrayCorrection();
+#endif
   rejectPlainUiBaseline();
 #ifdef SIMULATOR
   displayGrayscaleBase(fallback);
@@ -476,5 +525,8 @@ void HalDisplay::controllerIdle() {
 #endif
   HalSpiBus::Lock spiLock;
   einkDisplay.controllerIdle();
+#if FREEINK_DEVICE_EEGO_A4
+  grayMayNeedCorrection = false;
+#endif
 #endif
 }

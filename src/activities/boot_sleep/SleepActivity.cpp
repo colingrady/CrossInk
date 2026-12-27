@@ -1161,6 +1161,10 @@ void SleepActivity::renderLastScreenSleepScreen() const {
     renderer.displayGrayscaleBase(HalDisplay::FAST_REFRESH);
   } else {
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+#if FREEINK_DEVICE_EEGO_A4
+    // A4 drives all previous Gray3 pixels to their monochrome targets.
+    monochromeFrame = true;
+#endif
   }
 }
 
