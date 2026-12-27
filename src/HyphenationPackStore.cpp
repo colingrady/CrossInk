@@ -74,20 +74,27 @@ bool initialize(bool create, const bool storageReady = false) {
   }
   const hyphenation_pack::Flash region{nullptr, capacity(), readFlash, writeFlash, eraseFlash, [] { delay(1); }};
   size_t reservedTail = 0;
+  bool firstBank = false;
 #if CROSSINK_SHAPING_FLASH_CACHE
   const size_t proposedReserve = asset_flash_layout::shapingReserve(capacity());
-  // An older full bank stays editable until its next rewrite frees the tail.
-  // FlashBlobCache makes the same check and refuses that occupied region.
-  if (!flash.usesSd() && proposedReserve &&
-      hyphenation_pack::tailAvailable(region, capacity() / 2, capacity() / 2, proposedReserve))
-    reservedTail = proposedReserve;
+  // The pack writer caps both banks equally. Prefer the existing cache, but
+  // leave an occupied or unrecognizable second bank alone.
+  if (!flash.usesSd() && proposedReserve) {
+    const size_t bank = region.size / 2;
+    firstBank = !hyphenation_pack::tailAvailable(region, bank, bank, proposedReserve);
+    if (!firstBank || hyphenation_pack::tailAvailable(region, 0, bank, proposedReserve)) reservedTail = proposedReserve;
+  }
 #endif
   const auto result = store.begin(region, supported, reservedTail, localSupported);
   if (result != hyphenation_pack::Result::Ok && result != hyphenation_pack::Result::Unchanged) {
     LOG_ERR("HYPH", "%s", hyphenation_pack::resultName(result));
     return false;
   }
-  asset_flash_layout::confirmShapingReservation(store.reservedTailBytes());
+  asset_flash_layout::confirmShapingReservation(store.reservedTailBytes(), firstBank);
+#if CROSSINK_SHAPING_FLASH_CACHE
+  LOG_INF("HYPH", "Shaping cache: %u bytes, bank=%d", unsigned(store.reservedTailBytes()),
+          store.reservedTailBytes() ? (firstBank ? 0 : 1) : -1);
+#endif
   if (store.count() && !flash.map(store.bankOffset(), store.usedBytes(), mapping)) {
     LOG_ERR("HYPH", "Cannot map installed patterns");
     return false;

@@ -39,8 +39,8 @@ enum class Result { Ok, Unchanged, Invalid, Unsupported, Io, Memory, NoSpace, Un
 const char* resultName(Result result);
 uint32_t crc32(const void* bytes, size_t length, uint32_t previous = 0);
 uint32_t identity(const Entry& entry);
-// Checks only the committed bank header and its full used extent. An erased
-// header is free; unknown/corrupt headers are conservatively unavailable.
+// Checks only the committed bank header and its full used extent. Also recognizes
+// erased headers and unused space beyond the CrossPoint font cache.
 bool tailAvailable(Flash flash, size_t bankOffset, size_t bankSize, size_t tailBytes);
 
 struct ValidationOptions {

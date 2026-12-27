@@ -18,7 +18,7 @@
 #endif
 
 // Language slots retain their existing positions at the end of the partition.
-// Indic shaping uses a reserved tail of hyphenation bank 1 on C3 devices.
+// Indic shaping uses a reserved tail of one hyphenation bank on C3 devices.
 namespace asset_flash_layout {
 constexpr size_t LanguageBytes = 2 * 65536;
 constexpr size_t ShapingBytes = 3 * 128 * 1024;
@@ -34,9 +34,12 @@ constexpr size_t shapingReserve(size_t hyphenationBytes) {
 // Confirm only the live hyphenation writer's actual reservation. Once a
 // session begins without it, a later-free tail must wait until the next boot.
 inline std::atomic<size_t> shapingTailReserved{0};
-inline void confirmShapingReservation(size_t reservedTail) {
-  if (CROSSINK_SHAPING_FLASH_CACHE && (reservedTail == ShapingBytes || reservedTail == CompactShapingBytes))
+inline std::atomic<bool> shapingInFirstBank{false};
+inline void confirmShapingReservation(size_t reservedTail, bool firstBank = false) {
+  if (CROSSINK_SHAPING_FLASH_CACHE && (reservedTail == ShapingBytes || reservedTail == CompactShapingBytes)) {
+    shapingInFirstBank.store(firstBank);
     shapingTailReserved.store(reservedTail);
+  }
 }
 inline bool hasShapingReservation(size_t blobBytes = 1) {
   const size_t reserved = shapingTailReserved.load();

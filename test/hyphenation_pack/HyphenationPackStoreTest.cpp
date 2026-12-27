@@ -1,4 +1,8 @@
 #include <AssetFlashLayout.h>
+#if CROSSINK_SHAPING_FLASH_CACHE
+#include <FlashBlobCache.h>
+#include <Fnv1a.h>
+#endif
 #include <HalStorage.h>
 #include <HyphenationPackStore.h>
 
@@ -102,12 +106,44 @@ int main(int argc, char** argv) {
   assert(setenv("CROSSINK_TEST_SD", temporary, 1) == 0);
   std::filesystem::create_directories(sdPath.parent_path());
   std::filesystem::create_directories(root / ".crossink/hyphenation");
-  if (mode == "eager") {
-    write(flashPath, Bytes(PARTITION_SIZE, 0xff));
+  if (mode == "eager" || mode == "stale" || mode == "crosspoint" || mode == "blocked") {
+    Bytes image(PARTITION_SIZE, 0xff);
+    if (mode != "eager") image[CAPACITY / 2] = 0;
+    if (mode == "blocked") image[0] = 0;
+    if (mode == "crosspoint") {
+      std::memcpy(image.data(), "CPF2", 4);
+      put32(image.data() + 4, 123);
+      put32(image.data() + 8, 63912);
+      put32(image.data() + 12, 1);
+    }
+    write(flashPath, image);
     assert(!asset_flash_layout::hasShapingReservation());
     assert(HyphenationPackStore::begin());
     // C3 Indic font shaping must have its flash reservation before a lookup.
-    assert(asset_flash_layout::hasShapingReservation());
+    assert(asset_flash_layout::hasShapingReservation() == (mode != "blocked"));
+    assert(read(flashPath) == image);
+#if CROSSINK_SHAPING_FLASH_CACHE
+    Bytes font(63912, 0xa5);
+    const auto* mapped = FlashBlobCache::acquire(
+        fnv1a::hash(font.data(), font.size()) | 1u, font.size(),
+        [](void* ctx, uint32_t offset, uint8_t* out, uint32_t size) {
+          std::memcpy(out, static_cast<const uint8_t*>(ctx) + offset, size);
+          return true;
+        },
+        font.data());
+    auto after = read(flashPath);
+    if (mode == "blocked") {
+      assert(!mapped && image == after);
+    } else {
+      assert(mapped && !std::memcmp(mapped, font.data(), font.size()));
+      FlashBlobCache::release(const_cast<uint8_t*>(mapped));
+      const size_t end = mode == "eager" ? CAPACITY : CAPACITY / 2;
+      const size_t base = end - asset_flash_layout::ShapingBytes;
+      assert(std::equal(image.begin(), image.begin() + base, after.begin()));
+      assert(std::equal(image.begin() + end, image.end(), after.begin() + end));
+      assert(!std::memcmp(after.data() + base, "CPF2", 4));
+    }
+#endif
     assert(getLanguagePatternIdentity("en") == 1);
     assert(getLanguagePatternIdentity("de") == 0);
     std::filesystem::remove_all(root);

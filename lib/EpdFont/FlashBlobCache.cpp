@@ -57,14 +57,15 @@ bool open(uint32_t* size) {
                                       nullptr,
                                       nullptr,
                                       nullptr};
-  // Old firmware could fill this tail with installed patterns. Preserve those
-  // bytes and fall back until an install/removal and reboot frees the region.
-  if (!hyphenation_pack::tailAvailable(flash, hyphenationBytes / 2, hyphenationBytes / 2, capacity)) {
+  // Recheck the exact bank selected at boot before writing any cache data.
+  const size_t bankSize = hyphenationBytes / 2;
+  const size_t start = asset_flash_layout::shapingInFirstBank.load() ? 0 : bankSize;
+  if (!hyphenation_pack::tailAvailable(flash, start, bankSize, capacity)) {
     LOG_ERR("FBC", "Hyphenation bank tail occupied or invalid; shaping flash unavailable");
     capacity = 0;
     return false;
   }
-  base = hyphenationBytes - capacity;
+  base = start + bankSize - capacity;
   *size = capacity;
   return true;
 }

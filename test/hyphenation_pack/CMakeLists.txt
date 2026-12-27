@@ -43,7 +43,11 @@ target_compile_definitions(MetalioHyphenationPackStoreTest PRIVATE SIMULATOR_DEV
 foreach(mode blank external list remove install validate failed concurrent corrupt deferred eager-sd)
   add_test(NAME LazyHyphenationPackStoreTest-${mode} COMMAND LazyHyphenationPackStoreTest ${mode})
 endforeach()
-add_test(NAME EagerHyphenationPackStoreTest COMMAND EagerHyphenationPackStoreTest eager)
+target_sources(EagerHyphenationPackStoreTest PRIVATE ${REPO_ROOT}/lib/EpdFont/FlashBlobCache.cpp)
+target_include_directories(EagerHyphenationPackStoreTest PRIVATE ${REPO_ROOT}/lib/EpdFont)
+foreach(mode eager stale crosspoint blocked)
+  add_test(NAME EagerHyphenationPackStoreTest-${mode} COMMAND EagerHyphenationPackStoreTest ${mode})
+endforeach()
 
 add_test(NAME MetalioHyphenationPackStoreTest COMMAND MetalioHyphenationPackStoreTest eager-sd)
 add_test(NAME MetalioHyphenationPackInstallTest COMMAND MetalioHyphenationPackStoreTest install-sd)

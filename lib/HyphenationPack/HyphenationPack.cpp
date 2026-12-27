@@ -386,6 +386,12 @@ bool tailAvailable(Flash flash, size_t bankOffset, size_t bankSize, size_t tailB
   uint8_t header[HEADER_SIZE];
   if (!flash.read(flash.context, bankOffset, header, sizeof(header))) return false;
   if (std::all_of(header, header + HEADER_SIZE, [](uint8_t byte) { return byte == 0xff; })) return true;
+  // CrossPoint writes its CPF2 directory at partition offset zero, followed
+  // by up to eight 128 KiB font slots. Only use space beyond all nine regions.
+  if (bankOffset == 0 && bankSize - tailBytes >= 9 * 128 * 1024 && !std::memcmp(header, "CPF2", 4) &&
+      (u32(header + 4) & 1u) && u32(header + 8) && u32(header + 8) <= 128 * 1024 && u32(header + 12) &&
+      u32(header + 24) != COMMITTED)
+    return true;
   const auto anyPack = [](const char*, uint8_t, uint8_t) { return true; };
   if (!validHeader(header, bankSize, anyPack) || u32(header + 16) > bankSize - tailBytes) return false;
   uint8_t local[HEADER_SIZE];

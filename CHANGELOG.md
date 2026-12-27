@@ -79,7 +79,7 @@
 - Avoid invalid pixel reads when upscaling JPEG illustrations in EPUBs (adapted from CrossPoint #4822).
 - Keep interrupted EPUB, TXT, and XTC cover generation from leaving incomplete cached covers (adapted from CrossPoint #4926).
 - Open folders on the first press when choosing a folder for **Prepare Books While Charging**.
-- Keep Bengali conjuncts and other Indic letter combinations together more reliably on X3 and X4 when memory is low, including in long paragraphs. Bengali fonts can also join letters on readers with a smaller 1 MiB cache partition.
+- Keep Bengali conjuncts and other Indic letter combinations together more reliably on X3 and X4 when memory is low, including in long paragraphs. This also works on readers with a smaller 1 MiB cache partition or when the usual font cache area is unavailable and a second one is free.
 - Hide side-button hints in landscape on the keyboard and in the folder picker.
 - Preserve intentional Unicode spacing, hyphenation, and publisher styles while removing unused CSS when optimizing EPUBs through File Transfer.
 - Respect **Long-Press Text** for single-word selections even if your finger moves slightly.
