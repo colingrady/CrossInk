@@ -744,7 +744,7 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
       }
     }
   }
-  if (!deviceHasFrontButtons()) {
+  if constexpr (!deviceSupportsMenuNavigation()) {
     v.erase(
         std::remove_if(v.begin(), v.end(), [](const SettingInfo& s) { return s.nameId == StrId::STR_MENU_NAVIGATION; }),
         v.end());
@@ -995,7 +995,8 @@ inline std::vector<SettingInfo> buildControlsSettingsParentList(const std::vecto
   const bool hasHaptics = hasSettingByName(allSettings, StrId::STR_HAPTIC_PAGE_TURNS);
 
   std::vector<SettingInfo> settings;
-  settings.reserve(3 + SLIDE_SWITCH_SETTINGS_COUNT + (hasHomeKey ? 1u : 0u) + (hasFrontButtons ? 2u : 0u) +
+  settings.reserve(3 + SLIDE_SWITCH_SETTINGS_COUNT + (hasHomeKey ? 1u : 0u) + (hasFrontButtons ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_MENU_NAVIGATION) ? 1u : 0u) +
                    (hasTiltPageTurnSetting ? 1u : 0u) + (hasTiltPageTurnDirectionSetting ? 1u : 0u) +
                    (hasTiltNextPageOnlySetting ? 1u : 0u) + (hasTiltSensitivitySetting ? 1u : 0u) +
                    (hasTapsGestures ? 1u : 0u) + (hasHaptics ? 1u : 0u));
@@ -1016,7 +1017,9 @@ inline std::vector<SettingInfo> buildControlsSettingsParentList(const std::vecto
   if (hasTiltPageTurnDirectionSetting) addSettingByName(settings, allSettings, StrId::STR_TILT_PAGE_TURN_DIRECTION);
   if (hasTiltSensitivitySetting) addSettingByName(settings, allSettings, StrId::STR_TILT_SENSITIVITY);
   if (hasTiltNextPageOnlySetting) addSettingByName(settings, allSettings, StrId::STR_TILT_NEXT_PAGE_ONLY);
-  if (hasFrontButtons) addSettingByKey(settings, allSettings, "menuNavigation");
+  if constexpr (deviceSupportsMenuNavigation()) {
+    addSettingByKey(settings, allSettings, "menuNavigation");
+  }
 #if FREEINK_DEVICE_PICCO
   addSettingByKey(settings, allSettings, "slideSwitchAction");
 #endif

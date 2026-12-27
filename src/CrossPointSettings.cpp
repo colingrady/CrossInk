@@ -413,6 +413,13 @@ void CrossPointSettings::validateReaderFrontButtonMapping(CrossPointSettings& se
   }
 }
 
+uint8_t CrossPointSettings::effectiveMenuNavigation() const {
+  if constexpr (deviceSupportsMenuNavigation()) {
+    return menuNavigation;
+  }
+  return MENU_NAV_DIRECTIONAL;
+}
+
 uint8_t CrossPointSettings::effectiveLongPressMenuAction() const {
   return deviceUsesMetalioFrontButtons() ? static_cast<uint8_t>(LONG_MENU_OFF) : longPressMenuAction;
 }

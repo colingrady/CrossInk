@@ -70,8 +70,10 @@ clears its local ledger without sending remote bookmark tombstones.
 
 `menuNavigation` in `/.crosspoint/crossink-settings.json` selects Directional
 (`0`, the default) or Classic (`1`) button navigation in global Settings and
-the EPUB reader menu. This is a global preference, shared with the in-reader
-Controls screen. Missing or invalid values retain the current value, which is
+the EPUB reader menu on button-only devices. Touchscreen devices ignore the
+saved preference and use Directional; the stored value remains portable. This
+is a global preference, shared with the in-reader Controls screen. Missing or
+invalid values retain the current value, which is
 Directional on startup. The setting uses the existing JSON export/import and
 support-preference paths; no binary cache change or cache reset is required.
 

@@ -614,6 +614,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t sideButtonLayout = PREV_NEXT;
   uint8_t frontButtonOrientationAware = FRONT_ORIENTATION_AWARE_OFF;
   uint8_t menuNavigation = MENU_NAV_DIRECTIONAL;
+  // Preserve the stored value for portable settings backups, but never apply
+  // legacy button navigation on a touchscreen model.
+  uint8_t effectiveMenuNavigation() const;
   uint8_t sideButtonOrientationAware = 0;
   // Used only to order existing page-turn bindings when rotating the display.
   uint8_t pageTurnLeft = PAGE_DIRECTION_PREVIOUS;

@@ -473,10 +473,12 @@ void SettingsActivity::rebuildSettingsLists() {
   controlsSideButtonSettings = buildControlsSideButtonSettingsList(allSettings);
   pageTurnDirectionsSettings = buildPageTurnDirectionsSettingsList(allSettings);
 
-  // Front Buttons and Menu Navigation are absent on targets without remappable keys.
+  // Front Buttons and Menu Navigation have separate capabilities: touch
+  // readers may have configurable bezel buttons but never show navigation mode.
   const size_t expectedControlsCount = controlsParentBaseCount + SLIDE_SWITCH_SETTINGS_COUNT +
                                        // cppcheck-suppress knownConditionTrueFalse
-                                       (hasFrontButtons ? 2u : 0u) + (gpio.hasHomeKey() ? 1u : 0u) +
+                                       (hasFrontButtons ? 1u : 0u) + (gpio.hasHomeKey() ? 1u : 0u) +
+                                       (hasSettingByName(allSettings, StrId::STR_MENU_NAVIGATION) ? 1u : 0u) +
                                        (hasSettingByName(allSettings, StrId::STR_TILT_PAGE_TURN) ? 1u : 0u) +
                                        (hasSettingByName(allSettings, StrId::STR_TILT_PAGE_TURN_DIRECTION) ? 1u : 0u) +
                                        (hasSettingByName(allSettings, StrId::STR_TILT_NEXT_PAGE_ONLY) ? 1u : 0u) +
@@ -1517,7 +1519,7 @@ void SettingsActivity::loop() {
                                      : ButtonNavigator::previousIndex(selectedSettingIndex, settingsCount + 1));
     moveSelection(index, forward);
   };
-  const bool classicNavigation = SETTINGS.menuNavigation == CrossPointSettings::MENU_NAV_CLASSIC;
+  const bool classicNavigation = SETTINGS.effectiveMenuNavigation() == CrossPointSettings::MENU_NAV_CLASSIC;
   const auto previousButtons =
       (isFileBrowserView() || classicNavigation) ? ButtonNavigator::getPreviousButtons() : std::array{up, up};
   const auto nextButtons =
@@ -2665,7 +2667,7 @@ void SettingsActivity::render(RenderLock&&) {
                  ? tr(STR_SELECT)
                  : tr(STR_TOGGLE));
 
-  const bool horizontalFront = SETTINGS.menuNavigation == CrossPointSettings::MENU_NAV_DIRECTIONAL &&
+  const bool horizontalFront = SETTINGS.effectiveMenuNavigation() == CrossPointSettings::MENU_NAV_DIRECTIONAL &&
                                !isFileBrowserView() &&
                                mappedInput.menuButton(MappedInputManager::Button::Up) == MappedInputManager::Button::Up;
   const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel,

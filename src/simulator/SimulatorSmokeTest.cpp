@@ -6766,6 +6766,7 @@ class SimulatorSmokeTest {
     SETTINGS.frontButtonOrientationAware = C::FRONT_ORIENTATION_AWARE_OFF;
     for (const auto mode : {C::MENU_NAV_CLASSIC, C::MENU_NAV_DIRECTIONAL}) {
       SETTINGS.menuNavigation = mode;
+      const bool directional = SETTINGS.effectiveMenuNavigation() == C::MENU_NAV_DIRECTIONAL;
       for (const auto orientation : {GfxRenderer::LandscapeClockwise, GfxRenderer::LandscapeCounterClockwise}) {
         renderer.setOrientation(orientation);
         SETTINGS.orientation = orientation;
@@ -6796,7 +6797,7 @@ class SimulatorSmokeTest {
           const uint8_t bottom = ccw ? HalGPIO::BTN_UP : HalGPIO::BTN_DOWN;
           const uint8_t top = ccw ? HalGPIO::BTN_DOWN : HalGPIO::BTN_UP;
           tapPhysical(bottom);
-          if (mode == C::MENU_NAV_DIRECTIONAL) {
+          if (directional) {
             if (menu.simulatorCategoryIndex() == category) fail("Bottom side button did not advance Settings tabs");
           } else if (menu.simulatorSelectedIndex() != 2 || menu.simulatorCategoryIndex() != category) {
             fail("Classic side tap did not move down a row");
@@ -6818,7 +6819,7 @@ class SimulatorSmokeTest {
           input.simulatorClearInputFrame();
           if (menu.simulatorCategoryIndex() != heldCategory) fail("Side hold release changed an extra tab");
           tapPhysical(top);
-          if (mode == C::MENU_NAV_DIRECTIONAL && menu.simulatorCategoryIndex() != category)
+          if (directional && menu.simulatorCategoryIndex() != category)
             fail("Previous side key did not restore Settings tab after hold");
           checks += 5;
         }
@@ -6878,7 +6879,7 @@ class SimulatorSmokeTest {
           fail("Reader front Up changed tabs instead of moving rows");
         if (oppositeEdges) {
           tapDrawer(ccw ? HalGPIO::BTN_UP : HalGPIO::BTN_DOWN);
-          if (mode == C::MENU_NAV_DIRECTIONAL) {
+          if (directional) {
             if (drawer.simulatorState().tab != adjacentReaderDrawerTab(tab, true))
               fail("Reader bottom side button did not advance tabs");
           } else if (drawer.simulatorState().selectedIndex != 1 || drawer.simulatorState().tab != tab) {
@@ -6887,7 +6888,7 @@ class SimulatorSmokeTest {
           tapDrawer(ccw ? HalGPIO::BTN_DOWN : HalGPIO::BTN_UP);
           if (drawer.simulatorState().selectedIndex != 0 || drawer.simulatorState().tab != tab)
             fail("Reader top side button did not restore selection");
-          if (mode == C::MENU_NAV_DIRECTIONAL) {
+          if (directional) {
             gpio.beginFrame();
             input.update();
             input.simulatorInjectPress(B::Down);
@@ -8173,12 +8174,14 @@ class SimulatorSmokeTest {
   static void verifyReaderControlsSettings() {
     const auto all = getSettingsList();
     const auto controls = buildControlsSettingsParentList(all);
-    if (!deviceHasFrontButtons()) {
+    if (!deviceSupportsMenuNavigation()) {
       if (hasSettingByName(all, StrId::STR_MENU_NAVIGATION) || hasSettingByName(controls, StrId::STR_MENU_NAVIGATION))
-        fail("Menu navigation must be hidden on devices without front buttons");
+        fail("Menu navigation must be hidden on touchscreen devices");
     } else if (controls.empty() || controls.back().valuePtr != &CrossPointSettings::menuNavigation) {
-      fail("Menu navigation must be the last shared Controls setting on front-button devices");
+      fail("Menu navigation must be the last shared Controls setting on button-only devices");
     }
+    if (hasSettingByName(controls, StrId::STR_FRONT_BUTTONS) != deviceHasFrontButtons())
+      fail("Menu Navigation filtering changed Front Buttons availability");
     JsonDocument navigationOriginal;
     SETTINGS.toJson(navigationOriginal);
     SETTINGS.menuNavigation = CrossPointSettings::MENU_NAV_DIRECTIONAL;
@@ -8194,6 +8197,10 @@ class SimulatorSmokeTest {
       SETTINGS.menuNavigation = 255;
       SETTINGS.fromJson(saved.as<JsonVariantConst>());
       if (SETTINGS.menuNavigation != mode) fail("Menu navigation JSON round trip failed");
+      const auto expectedEffective =
+          deviceSupportsMenuNavigation() ? mode : static_cast<uint8_t>(CrossPointSettings::MENU_NAV_DIRECTIONAL);
+      if (SETTINGS.effectiveMenuNavigation() != expectedEffective)
+        fail("Saved menu navigation should affect only button-only devices");
     }
     SETTINGS.menuNavigation = CrossPointSettings::MENU_NAV_DIRECTIONAL;
     legacyNavigation["menuNavigation"] = 255;

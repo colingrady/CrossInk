@@ -24,6 +24,10 @@ inline constexpr bool deviceUsesMetalioFrontButtons() {
 // Touch support alone does not dictate whether a board has remappable keys.
 inline constexpr bool deviceHasFrontButtons() { return !CROSSINK_APP_CAP_TOUCH || deviceUsesMetalioFrontButtons(); }
 
+// Menu navigation mode is for button-only readers. Touch readers use the
+// Directional fallback regardless of any saved legacy preference.
+inline constexpr bool deviceSupportsMenuNavigation() { return !CROSSINK_APP_CAP_TOUCH; }
+
 // Picco's physical slide switch locks screen input across the whole app.
 // Host tests can exercise this policy without enabling Picco hardware drivers.
 inline constexpr bool deviceUsesGlobalTouchscreenLock() {

@@ -171,8 +171,8 @@ bool isWebSettingAvailable(const SettingInfo& setting) {
     return false;
   }
 
-  if (setting.nameId == StrId::STR_MENU_NAVIGATION && !deviceHasFrontButtons()) {
-    return false;
+  if constexpr (!deviceSupportsMenuNavigation()) {
+    if (setting.nameId == StrId::STR_MENU_NAVIGATION) return false;
   }
 
   const bool isTouchSetting =

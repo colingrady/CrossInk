@@ -3139,7 +3139,7 @@ void EpubReaderDrawerActivity::loop() {
     }
     return;
   }
-  if (SETTINGS.menuNavigation == CrossPointSettings::MENU_NAV_CLASSIC) {
+  if (SETTINGS.effectiveMenuNavigation() == CrossPointSettings::MENU_NAV_CLASSIC) {
     buttonNavigator.onNextRelease([this] { moveSelection(true, false); });
     buttonNavigator.onPreviousRelease([this] { moveSelection(false, false); });
     buttonNavigator.onNextContinuous([this] { moveSelection(true, true); });
@@ -3241,7 +3241,7 @@ void EpubReaderDrawerActivity::render(RenderLock&&) {
                                 state.pane != ReaderDrawerPane::AutoPageTurn &&
                                 !readerDrawerStepChangesSettings(state.pane);
     const bool horizontalFront =
-        SETTINGS.menuNavigation == CrossPointSettings::MENU_NAV_DIRECTIONAL && menuNavigation &&
+        SETTINGS.effectiveMenuNavigation() == CrossPointSettings::MENU_NAV_DIRECTIONAL && menuNavigation &&
         mappedInput.menuButton(MappedInputManager::Button::Up) == MappedInputManager::Button::Up;
     const char* previousLabel = horizontalFront ? tr(STR_DIR_LEFT) : tr(STR_DIR_UP);
     const char* nextLabel = horizontalFront ? tr(STR_DIR_RIGHT) : tr(STR_DIR_DOWN);
