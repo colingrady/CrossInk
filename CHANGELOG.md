@@ -34,7 +34,7 @@
 - Open and reopen EPUBs faster, especially books with many chapters, images or a long table of contents. On supported displays, loading can start while the boot logo refreshes, and text pages can open with one fewer flash. Returning to Home skips the loading popup for a single new cover.
 - Start reading TXT files while the remaining pages are counted. TXT and XTC readers prepare sleep covers and update Recents after opening.
 - When a dictionary lookup misses, automatically look for alternative forms and label the match ([#1038](https://github.com/uxjulia/CrossInk/issues/1038)).
-- Reduce firmware size by sharing menu setup and removing unused UI styling code (adapted from CrossPoint #4916).
+- Reduce firmware size by sharing menu setup, removing unused UI styling code, and avoiding duplicate compiler-generated code on ESP32-C3 builds (adapted from CrossPoint #4916 and #4959).
 - Reduce memory retained when displaying book and chapter progress in the reader (adapted from CrossPoint #4954).
 - Lay out and draw EPUB text faster with scalable fonts on PSRAM readers, especially pages with mixed regular, bold and italic text (adapted from [Discussion #1057](https://github.com/uxjulia/CrossInk/discussions/1057), [#1059](https://github.com/uxjulia/CrossInk/discussions/1059), and [#1062](https://github.com/uxjulia/CrossInk/discussions/1062) by Colin Grady).
 - Open large EPUBs and load chapters with fewer SD card operations, reusing the ZIP file list on readers with PSRAM and buffering metadata on all readers (adapted from [Discussions #1058](https://github.com/uxjulia/CrossInk/discussions/1058), [#1060](https://github.com/uxjulia/CrossInk/discussions/1060), and [#1061](https://github.com/uxjulia/CrossInk/discussions/1061)).
