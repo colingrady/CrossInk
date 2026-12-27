@@ -227,6 +227,8 @@ class MappedInputManager {
   bool wasMenuGesture() const;
   // Frontlight quick panel: top-edge down-swipe on X4 Pro and Picco.
   bool wasLightPanelGesture() const;
+  // The top edge is reserved for recovery while ordinary screen touch is locked.
+  bool wasLockedControlDrawerGesture() const;
   // Full-screen vertical reader gestures. These preserve each board's existing
   // action mapping, but intentionally do not apply to reader submenus or lists.
   bool wasReaderMenuGesture() const;
@@ -279,6 +281,7 @@ class MappedInputManager {
   constexpr bool wasHomeGesture() const { return false; }
   constexpr bool wasMenuGesture() const { return false; }
   constexpr bool wasLightPanelGesture() const { return false; }
+  constexpr bool wasLockedControlDrawerGesture() const { return false; }
   constexpr bool wasReaderMenuGesture() const { return false; }
   constexpr bool wasReaderHomeGesture() const { return false; }
   constexpr bool wasReaderLightPanelGesture() const { return false; }
@@ -406,9 +409,9 @@ class MappedInputManager {
   bool touchInputEnabled() const;
   bool hasHomeKeyHardware() const;
   bool wasBackGesture() const;
-  bool wasTopEdgeDownSwipe() const;
+  bool wasTopEdgeDownSwipe(bool allowLockedTouch = false) const;
   // Fetch the pending swipe (if any) and map both endpoints to logical screen coords.
-  bool decodeSwipe(int& sx, int& sy, int& ex, int& ey) const;
+  bool decodeSwipe(int& sx, int& sy, int& ex, int& ey, bool allowLockedTouch = false) const;
   bool listItemFromPoint(int x, int y, int& index, int itemCount, int selectedIndex, int listTop, int listHeight,
                          bool hasSubtitle) const;
   bool wasRegistryTargetTapped(uint8_t kind, int& id) const;

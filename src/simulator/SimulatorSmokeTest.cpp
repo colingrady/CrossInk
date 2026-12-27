@@ -4801,6 +4801,100 @@ class SimulatorSmokeTest {
 #endif
   }
 
+  static void verifyLockedControlDrawer() {
+#if CROSSINK_APP_CAP_TOUCH
+    SETTINGS.disableReaderTouchscreen = 1;
+    mappedInputManager.setReaderMode(true);
+    mappedInputManager.setReaderTouchscreenOverride(false);
+    mappedInputManager.setTouchscreenRecoveryOverride(false);
+    const auto savedOrientation = renderer.getOrientation();
+    const auto swipe = [&](const int sx, const int sy, const int ex, const int ey) {
+      mappedInputManager.simulatorInjectTouchDown(sx, sy);
+      mappedInputManager.simulatorInjectTouchMove(ex, ey);
+      mappedInputManager.simulatorInjectTouchRelease(ex, ey);
+      const bool recovery = mappedInputManager.wasLockedControlDrawerGesture();
+      if (mappedInputManager.wasSwipe() != MappedInputManager::SwipeDir::None)
+        fail("Locked touch leaked into ordinary swipe routing");
+      mappedInputManager.simulatorClearInputFrame();
+      return recovery;
+    };
+    for (int rotation = 0; rotation < 4; ++rotation) {
+      renderer.setOrientation(static_cast<GfxRenderer::Orientation>(rotation));
+      const int x = renderer.getScreenWidth() / 2;
+      const int height = renderer.getScreenHeight();
+      if (mappedInputManager.hasTouch() || swipe(x, height / 2, x, height * 3 / 4) || swipe(x / 2, 4, x * 3 / 2, 4) ||
+          swipe(x, 4, x, 4 + height / 24) || !swipe(x, 4, x, height / 3))
+        fail("Locked touch must admit only a deliberate top-edge downward swipe in every orientation");
+      mappedInputManager.simulatorInjectTouchDown(x, height / 2);
+      mappedInputManager.simulatorInjectTouchRelease(x, height / 2);
+      int tx = 0;
+      int ty = 0;
+      if (mappedInputManager.wasScreenTapped(tx, ty) || mappedInputManager.wasLockedControlDrawerGesture())
+        fail("Locked reader handled an ordinary tap");
+      mappedInputManager.simulatorClearInputFrame();
+    }
+    renderer.setOrientation(savedOrientation);
+    const int x = renderer.getScreenWidth() / 2;
+    const int height = renderer.getScreenHeight();
+    activityManager.replaceActivity(
+        std::make_unique<HomeReaderSmokeActivity>("LockedControlReader", true, renderer, mappedInputManager));
+    activityManager.loop();
+    mappedInputManager.simulatorInjectTouchDown(x, 4);
+    mappedInputManager.simulatorInjectTouchMove(x, height / 3);
+    mappedInputManager.simulatorInjectTouchRelease(x, height / 3);
+    activityManager.loop();
+    mappedInputManager.simulatorClearInputFrame();
+    activityManager.loop();
+    auto* panel = dynamic_cast<FrontlightPanelActivity*>(activityManager.simulatorCurrentActivity());
+    if (!panel || !mappedInputManager.hasTouch()) fail("Locked top-edge gesture did not open usable control drawer");
+    activityManager.requestUpdateAndWait();
+    {
+      RenderLock lock;
+      renderer.clearScreen();
+      panel->render(std::move(lock));
+    }
+    const int bottom = panel->simulatorPanelBottom();
+    if (bottom >= height) fail("Fixture needs exposed backdrop below control drawer");
+    // Record only the backdrop below the drawer. The drawer icon changes with
+    // the setting; nothing outside the sheet should ever change.
+    const auto backdrop = [&] {
+      std::vector<bool> pixels;
+      for (int y = bottom; y < height; ++y)
+        for (int col = 0; col < renderer.getScreenWidth(); ++col) pixels.push_back(renderer.isPixelBlack(col, y));
+      return pixels;
+    };
+    const auto before = backdrop();
+    panel->simulatorActivateQuickAction(4);
+    if (SETTINGS.disableReaderTouchscreen || !panel->simulatorTouchscreenToastActive())
+      fail("Drawer did not enable touch and arm feedback");
+    {
+      RenderLock lock;
+      panel->render(std::move(lock));
+    }
+    if (backdrop() != before) fail("Drawer toast leaked outside the panel");
+    delay(1100);
+    panel->loop();
+    if (panel->simulatorTouchscreenToastActive()) fail("Drawer toast failed to expire");
+    {
+      RenderLock lock;
+      panel->render(std::move(lock));
+    }
+    if (backdrop() != before) fail("Dismissed toast changed backdrop");
+    panel->simulatorActivateQuickAction(4);
+    if (!SETTINGS.disableReaderTouchscreen || !mappedInputManager.hasTouch())
+      fail("Drawer stopped accepting touch after disabling");
+    if (!panel->handleHomeGesture()) fail("Drawer did not accept dismissal");
+    activityManager.loop();
+    if (mappedInputManager.hasTouch()) fail("Closing recovery drawer did not restore touch lock");
+    SETTINGS.disableReaderTouchscreen = 0;
+    mappedInputManager.setReaderMode(false);
+    LOG_INF("SMOKE", "Simulator smoke test passed: locked control drawer and transient toast");
+    std::_Exit(0);
+#else
+    fail("Locked control drawer test requires touch hardware");
+#endif
+  }
+
   static void verifyFrontlightTouchRecovery() {
 #if CROSSINK_APP_CAP_TOUCH
     if (!deviceUsesGlobalTouchscreenLock()) fail("Touch recovery regression requires the Picco touch-lock policy");
@@ -4819,6 +4913,7 @@ class SimulatorSmokeTest {
         panel->simulatorActivateQuickAction(4);
         if (!reader && !inheritedRecovery) {
           RenderLock lock;
+          panel->render(std::move(lock));
           captureStatusBarScreen("picco-touch-disabled-recovery-hint");
         }
         if (!SETTINGS.disableReaderTouchscreen || !mappedInputManager.hasTouch())
@@ -13727,6 +13822,10 @@ class SimulatorSmokeTest {
           if (!ScreenCalibrationSmokeTest::dictionaryHints(lock, capture)) fail("Dictionary hint pixels changed");
           LOG_INF("SMOKE", "Simulator smoke test passed: dictionary hint backgrounds and stale labels");
           std::_Exit(0);
+        }
+        if (std::getenv("CROSSINK_SIMULATOR_SMOKE_LOCKED_CONTROL_DRAWER")) {
+          verifyLockedControlDrawer();
+          break;
         }
         if (std::getenv("CROSSINK_SIMULATOR_SMOKE_FRONTLIGHT_TOUCH_RECOVERY")) {
           verifyFrontlightTouchRecovery();

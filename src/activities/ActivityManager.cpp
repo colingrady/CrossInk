@@ -723,7 +723,8 @@ void ActivityManager::loop(const bool isolatedInput) {
       // Frontlight quick panel: top-edge down-swipe on drawer-layout boards, except
       // that the open EPUB reader exposes the same action across the whole page.
       // Pushed, so it returns to whatever was underneath — including mid-book.
-      const bool lightPanelGesture = currentActivity->usesFullScreenReaderVerticalSwipes()
+      const bool lightPanelGesture = !mappedInput.hasTouch() ? mappedInput.wasLockedControlDrawerGesture()
+                                     : currentActivity->usesFullScreenReaderVerticalSwipes()
                                          ? mappedInput.wasReaderLightPanelGesture()
                                          : mappedInput.wasLightPanelGesture();
       if (supportsReaderTopDrawer(mappedInput.hasTouchHardware(), Frontlight.present(),

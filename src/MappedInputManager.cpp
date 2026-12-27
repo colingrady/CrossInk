@@ -809,8 +809,9 @@ MappedInputManager::RowTouch MappedInputManager::colTouch(int& col, const int le
   return RowTouch::None;
 }
 
-bool MappedInputManager::decodeSwipe(int& sx, int& sy, int& ex, int& ey) const {
-  if (!touchInputEnabled()) return false;
+bool MappedInputManager::decodeSwipe(int& sx, int& sy, int& ex, int& ey, const bool allowLockedTouch) const {
+  if (!touchInputEnabled() && !(allowLockedTouch && hasTouchHardware() && SETTINGS.disableReaderTouchscreen))
+    return false;
 #ifdef SIMULATOR
   if (suppressSimulatedTouchContact) return false;
   if (simulatorTouch.releasedThisFrame) {
@@ -962,15 +963,19 @@ bool MappedInputManager::wasLeftEdgeGesture() const { return wasBackGesture(); }
 
 bool MappedInputManager::hasHomeKeyHardware() const { return gpio.hasHomeKey(); }
 
-bool MappedInputManager::wasTopEdgeDownSwipe() const {
+bool MappedInputManager::wasTopEdgeDownSwipe(const bool allowLockedTouch) const {
   // Downward swipe starting at the top edge (mirror of the bottom-edge swipe).
   int sx = 0;
   int sy = 0;
   int ex = 0;
   int ey = 0;
-  if (!decodeSwipe(sx, sy, ex, ey)) return false;
-  const int topEdgeBottom = static_cast<int>(renderer.getScreenHeight() * TOP_EDGE_MENU_GESTURE_FRAC_Y);
-  const bool hit = sy <= topEdgeBottom && ey > sy && std::abs(ey - sy) > std::abs(ex - sx);
+  if (!decodeSwipe(sx, sy, ex, ey, allowLockedTouch)) return false;
+  const int screenHeight = renderer.getScreenHeight();
+  const int topEdgeBottom = static_cast<int>(screenHeight * TOP_EDGE_MENU_GESTURE_FRAC_Y);
+  // While locked, require an intentional pull into the page, not a short
+  // drag near the top. All other touch input stays disabled.
+  const bool hit = sy <= topEdgeBottom && ey > sy && std::abs(ey - sy) > std::abs(ex - sx) &&
+                   (!allowLockedTouch || ey - sy >= screenHeight / 12);
   if (hit) rememberTouchHeldTime();
   return hit;
 }
@@ -1041,6 +1046,10 @@ bool MappedInputManager::wasReaderMenuHold() const {
 }
 
 bool MappedInputManager::wasLightPanelGesture() const { return usesFrontlightSwipeLayout() && wasTopEdgeDownSwipe(); }
+
+bool MappedInputManager::wasLockedControlDrawerGesture() const {
+  return !touchInputEnabled() && SETTINGS.disableReaderTouchscreen && wasTopEdgeDownSwipe(true);
+}
 #endif
 
 bool MappedInputManager::wasPressed(const Button button) const {

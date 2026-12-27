@@ -298,7 +298,7 @@ individual global changes. **Delete Book Cache** does not reset these choices.
 
 - **Embedded Style**, **Images** (including **Display (B&W)**), **Focus Reading**, **Guide Dots**, **Dictionary**, and **Indexing Method** are also in the Reader settings. See [Reader Features](./reader-features.md) for what they do, including the [Focus Reading](./reader-features.md#focus-reading) guide.
 
-- **Disable Touchscreen** (touch devices): Block screen-touch input while a book is open, while leaving touch available in reader menus so you can turn it back on. On EEGO, restarting the device also re-enables the touchscreen automatically. To disable only touch page turns, use **Next Page** and **Previous Page** in **Settings > Controls > Taps & Gestures**.
+- **Disable Touchscreen** (touch devices): Block screen-touch input while a book is open, while leaving touch available in reader menus so you can turn it back on. Swipe down from the top edge to reopen the controls even while touch is disabled. On EEGO, restarting the device also re-enables the touchscreen automatically. To disable only touch page turns, use **Next Page** and **Previous Page** in **Settings > Controls > Taps & Gestures**.
 
 - **Status Bars**: Set up the bars shown while reading. Open **Settings > Reader > Status Bars**, or the Reader Menu's **Settings** tab > **Status Bars**. A preview shows the result at its reading position.
   - **Top Status Bar** and **Bottom Status Bar** (EPUB and TXT): Each has three left slots, one center slot, and three right slots. Fill a slot with any of: Clock and Date (devices with a clock), Battery, Time Left (book or chapter), Chapter Page Count (for example 5/25; it changes with font size and margins), Stable Page Numbers (needs page reference information in the EPUB; see [Stable Page Numbers](./reader-features.md#stable-page-numbers)), Book Progress Percentage, Title (book or chapter), or Empty.
@@ -676,8 +676,9 @@ vertical gestures are separate from the page-turn settings above.
 Choose **Disabled** in **Next Page** or **Previous Page** to stop touch page
 turns in that direction without disabling the touchscreen's vertical reader-menu
 or frontlight gestures. **Disable Touchscreen**, in **Settings > Reader**,
-prevents screen-touch input while a book is open but keeps it available in
-reader menus. On **EEGO**, Up + Down is reserved for hardware reset and is
+prevents ordinary screen-touch input while a book is open but keeps it available in
+reader menus. Swipe down from the top edge to open the control drawer and
+re-enable touch there. On **EEGO**, Up + Down is reserved for hardware reset and is
 unavailable as a shortcut or Quick Actions trigger. Restarting the EEGO
 automatically re-enables touch, even if it was disabled before the restart;
 other devices keep their existing touch setting. For the different touch

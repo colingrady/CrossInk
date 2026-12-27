@@ -29,6 +29,8 @@ class FrontlightPanelActivity final : public Activity {
   freeink::ui::GfxRendererTarget uiTarget;  // must precede `app`: the app holds a reference to it
   UiApp app;
   std::atomic<bool> uiReady{false};
+  // Drawer feedback is composited within its own bounds and expires without blocking input.
+  std::atomic<unsigned long> touchscreenToastUntil{0};
 
   uint8_t brightness = 60;
   uint8_t warmth = 50;
@@ -85,6 +87,7 @@ class FrontlightPanelActivity final : public Activity {
   void openReadingStats();
   void openGlobalSettings();
   void drawHeader();
+  void drawTouchscreenToast();
   bool showsBookProgress() const;
   void prepareChapterLines(int maxLines);
   std::string formatChapterLabel(int font, int width) const;
@@ -124,5 +127,7 @@ class FrontlightPanelActivity final : public Activity {
   int simulatorContentBottom = 0;
   int simulatorActionBarTop = 0;
   void simulatorActivateQuickAction(int index) { activateQuickAction(index); }
+  int simulatorPanelBottom() const { return panelBottom; }
+  bool simulatorTouchscreenToastActive() const { return touchscreenToastUntil.load() != 0; }
 #endif
 };

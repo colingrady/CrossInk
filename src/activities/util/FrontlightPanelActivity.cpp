@@ -1,5 +1,6 @@
 #include "FrontlightPanelActivity.h"
 
+#include <Arduino.h>
 #include <CrossInkHalFrontlight.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -9,14 +10,15 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <numeric>
 #include <string_view>
 
 #include "CrossPointSettings.h"
+#include "DeviceCapabilities.h"
 #include "FilenameFontSystem.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityManager.h"
 #include "activities/RenderLock.h"
-#include "activities/home/BookActions.h"
 #include "activities/reader/ReaderRefreshScope.h"
 #include "activities/settings/SettingsActivity.h"
 #include "components/DrawerHandle.h"
@@ -217,8 +219,11 @@ void FrontlightPanelActivity::toggleLight() {
 
 void FrontlightPanelActivity::toggleReaderTouchscreen() {
   SETTINGS.disableReaderTouchscreen = SETTINGS.disableReaderTouchscreen ? 0 : 1;
-  BookActions::showTouchscreenToast(renderer, activityManager.isReaderActivity(),
-                                    BookActions::TouchscreenToggleSource::FrontlightDrawer);
+  unsigned long duration = 1000;
+  if constexpr (deviceUsesGlobalTouchscreenLock()) {
+    if (SETTINGS.disableReaderTouchscreen && !context.activeReaderBook) duration = 2500;
+  }
+  touchscreenToastUntil.store(millis() + duration, std::memory_order_relaxed);
   requestUpdate();
 }
 
@@ -323,6 +328,11 @@ bool FrontlightPanelActivity::handleHomeGesture() {
 }
 
 void FrontlightPanelActivity::loop() {
+  const auto toastUntil = touchscreenToastUntil.load(std::memory_order_relaxed);
+  if (toastUntil && static_cast<long>(millis() - toastUntil) >= 0) {
+    touchscreenToastUntil.store(0, std::memory_order_relaxed);
+    requestUpdate();
+  }
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
 
   // A power-button shortcut can change the light globally while this panel is
@@ -775,6 +785,44 @@ void FrontlightPanelActivity::addStepSlider(UiApp::ScreenType& screen, const fui
   fui::slider(screen.frame(), row.inset(fui::Insets{0, sideGap, 0, sideGap}), slider);
 }
 
+void FrontlightPanelActivity::drawTouchscreenToast() {
+  const bool disabled = SETTINGS.disableReaderTouchscreen;
+  auto messageId = disabled ? StrId::STR_TOUCHSCREEN_DISABLED : StrId::STR_TOUCHSCREEN_ENABLED;
+  if constexpr (deviceUsesGlobalTouchscreenLock()) {
+    messageId = disabled ? StrId::STR_TOUCHSCREEN_DISABLED_GLOBAL : StrId::STR_TOUCHSCREEN_ENABLED_GLOBAL;
+  }
+  const char* message = I18N.get(messageId);
+  const auto safe = uiTarget.deviceContext().safeRect();
+  const int padding = device_ui::pixels(8);
+  const int font = UI_10_FONT_ID;
+  const int lineHeight = renderer.getLineHeight(font);
+  const int maxTextWidth = safe.width - padding * 4;
+  const auto title = renderer.truncatedText(font, message, maxTextWidth);
+  const int bottom = panelBottom - DrawerHandle::bandHeight(frontlightSheetProps()) - ACTION_BAR_HEIGHT - padding;
+  std::vector<std::string> hint;
+  if constexpr (deviceUsesGlobalTouchscreenLock()) {
+    if (disabled && !context.activeReaderBook) {
+      hint = renderer.wrappedText(font, tr(STR_TOUCHSCREEN_REENABLE_HINT), maxTextWidth, 2);
+    }
+  }
+  const int width = std::accumulate(hint.begin(), hint.end(), renderer.getTextWidth(font, title.c_str()),
+                                    [&](const int current, const auto& line) {
+                                      return std::max(current, renderer.getTextWidth(font, line.c_str()));
+                                    });
+  const int height = lineHeight * (1 + static_cast<int>(hint.size())) + padding * 2;
+  const int x = safe.x + (safe.width - width) / 2;
+  const int y = bottom - height;
+  if (maxTextWidth <= 0 || y < safe.y) return;
+  renderer.fillRect(x - padding, y, width + padding * 2, height, true);
+  const Rect textArea{x, y + padding, width, height - padding * 2};
+  UITheme::drawCenteredText(renderer, textArea, font, y + padding, title.c_str(), false);
+  int lineY = y + padding + lineHeight;
+  for (const auto& line : hint) {
+    UITheme::drawCenteredText(renderer, textArea, font, lineY, line.c_str(), false);
+    lineY += lineHeight;
+  }
+}
+
 void FrontlightPanelActivity::render(RenderLock&&) {
   // Overlay drop-down: keep the framebuffer content (the reader/menu we opened
   // over) intact below the panel; only the fitted panel is repainted. No full
@@ -785,6 +833,8 @@ void FrontlightPanelActivity::render(RenderLock&&) {
   uiReady = true;
   drawHeader();
   drawBookProgress();
+
+  if (touchscreenToastUntil.load(std::memory_order_relaxed)) drawTouchscreenToast();
 
   // The dialog is the topmost layer.
   if (optionPopup.isActive()) optionPopup.render(renderer);
