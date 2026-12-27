@@ -30,12 +30,12 @@ namespace {
 constexpr uint32_t SECTION_CACHE_MAGIC = 0x535843FF;  // bytes: 0xFF, "CXS"
 
 // Skip 134 (0x86), used for suspended sections during ornament testing.
-constexpr uint8_t SECTION_FILE_VERSION = 141;
+constexpr uint8_t SECTION_FILE_VERSION = 142;
 // Suspended incremental build: valid pages plus LUTs and a parse-watermark trailer.
 // Change this with layout or payload changes so stale partial pages cannot resume
 // under a different layout contract.
 // Both parent branches used 0xA4 for different payloads.
-constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xA8;
+constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xA9;
 constexpr uint32_t SHAPING_STAMP_MAGIC = 0x31524853;  // "SHR1"
 constexpr uint32_t SHAPING_STAMP_BYTES = 7 * sizeof(uint32_t);
 
@@ -1737,7 +1737,7 @@ bool Section::hasLayoutCache() const { return Storage.exists(filePath.c_str()); 
 std::optional<uint16_t> Section::findAnchorDuringBuild(const std::string& anchor) const {
   if (!build_ || !build_->parser) return std::nullopt;
   for (const auto& [key, page] : build_->parser->getAnchors()) {
-    if (key == anchor) return page;
+    if (key == anchor && page < builtPageCount_) return page;
   }
   return std::nullopt;
 }
@@ -1792,7 +1792,7 @@ int Section::getTocIndexForPage(const int page) const {
   const auto resolveBatch = [&]() {
     if (build_ && build_->parser) {
       for (const auto& [anchor, anchorPage] : build_->parser->getAnchors()) {
-        considerAnchor(anchor, anchorPage, false);
+        if (anchorPage < builtPageCount_) considerAnchor(anchor, anchorPage, false);
       }
     }
     if (anchorReader && anchorReader->seek(anchorStart)) {

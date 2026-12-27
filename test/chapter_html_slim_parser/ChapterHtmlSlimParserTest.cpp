@@ -53,6 +53,7 @@ class ChapterHtmlSlimParserTest : public ::testing::TestWithParam<const char*> {
     GfxRenderer::loanActive = false;
     GfxRenderer::fileProbeHadLoan = false;
     MemoryBudget::imageAllowed = true;
+    MemoryBudget::testHeap = {};
     parser.currentTextBlock = std::make_unique<ParsedText>(false);
     parser.inlineStyleBuf_ = inlineStyles.data();
     parser.blockStyleBuf_ = blockStyles.data();
@@ -2819,6 +2820,133 @@ TEST_F(ChapterHtmlSlimParserTest, LegacyNamedEndnoteBuildsTargetedPreview) {
   EXPECT_GT(parser.completedPageCount, 0);
 }
 
+TEST_F(ChapterHtmlSlimParserTest, InlineAnchorsResolveToDistinctRenderedPages) {
+  renderer.textAdvancePerChar = 4;
+  parser.viewportWidth = 80;
+  parser.viewportHeight = 48;
+  std::vector<uint32_t> starts;
+  parser.completePageFn = [&](std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t offset, uint32_t) {
+    starts.push_back(offset);
+  };
+  std::string text = "<html><body><p>";
+  std::string content;
+  for (int i = 0; i < 180; ++i) content += "alpha ";
+  const auto first = content.size();
+  text += content + "<a id='early'/>marker ";
+  std::string middle;
+  for (int i = 0; i < 360; ++i) middle += "beta ";
+  const auto second = first + 7 + middle.size();
+  text += middle + "<a id='late'/>target ";
+  for (int i = 0; i < 360; ++i) text += "gamma ";
+  text += "</p></body></html>";
+  Storage.files[filepath] = text;
+  ASSERT_TRUE(parser.beginParse());
+  size_t steps = 0;
+  for (;;) {
+    const auto result = parser.parseStep();
+    ASSERT_NE(result, ChapterHtmlSlimParser::ParseStatus::Error);
+    ++steps;
+    // An anchor is not available to an incremental lookup until its page was emitted.
+    for (const auto& anchor : parser.getAnchors()) EXPECT_LT(anchor.second, starts.size());
+    if (result == ChapterHtmlSlimParser::ParseStatus::Done) break;
+    // Simulate suspension between chunks, as a busy reader or Home transition can do.
+    parser.releaseInputFile();
+  }
+  ASSERT_GT(steps, 1u);
+  ASSERT_TRUE(parser.finishParse());
+  ASSERT_GT(starts.size(), 3u);
+  const auto expected = [&](size_t offset) {
+    return static_cast<uint16_t>(std::upper_bound(starts.begin(), starts.end(), offset) - starts.begin() - 1);
+  };
+  ASSERT_LT(expected(first), expected(second));
+  const auto& anchors = parser.getAnchors();
+  EXPECT_NE(std::find(anchors.begin(), anchors.end(), std::make_pair(std::string("early"), expected(first))),
+            anchors.end());
+  EXPECT_NE(std::find(anchors.begin(), anchors.end(), std::make_pair(std::string("late"), expected(second))),
+            anchors.end());
+}
+
+TEST_F(ChapterHtmlSlimParserTest, InlineTocAnchorDoesNotBreakAfterParagraph) {
+  renderer.textAdvancePerChar = 4;
+  parser.viewportWidth = 80;
+  parser.viewportHeight = 48;
+  std::vector<uint32_t> starts;
+  parser.completePageFn = [&](std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t offset, uint32_t) {
+    starts.push_back(offset);
+  };
+  parser.tocAnchors.push_back("middle");
+  std::string before;
+  for (int i = 0; i < 24; ++i) before += "alpha ";
+  std::string html = "<html><body><p>" + before + "<a id='middle'/>MARK ";
+  for (int i = 0; i < 24; ++i) html += "beta ";
+  html += "</p><p>END</p></body></html>";
+  Storage.files[filepath] = html;
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  ASSERT_GT(starts.size(), 3u);
+  const auto page =
+      static_cast<uint16_t>(std::upper_bound(starts.begin(), starts.end(), before.size()) - starts.begin() - 1);
+  const auto& anchors = parser.getAnchors();
+  EXPECT_NE(std::find(anchors.begin(), anchors.end(), std::make_pair(std::string("middle"), page)), anchors.end());
+  EXPECT_LT(page, starts.size() - 1);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, DenseOptionalAnchorsStayBoundedAndTocStillResolves) {
+  renderer.textAdvancePerChar = 4;
+  parser.viewportHeight = 48;
+  parser.completePageFn = [](std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t, uint32_t) {};
+  std::string html = "<html><body><p>";
+  for (int i = 0; i < 1200; ++i) html += "<a id='a" + std::to_string(i) + "'/>word ";
+  html += "</p><h2 id='required'>Chapter</h2></body></html>";
+  parser.tocAnchors.push_back("required");
+  Storage.files[filepath] = html;
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  EXPECT_TRUE(parser.optionalAnchorBudgetExhausted);
+  EXPECT_EQ(parser.getAnchors().size(), 1025u);
+  EXPECT_EQ(parser.getAnchors().back().first, "required");
+  EXPECT_TRUE(parser.pendingAnchors.empty());
+}
+
+TEST_F(ChapterHtmlSlimParserTest, TableRowAnchorsFollowRenderedPageBoundaries) {
+  renderer.textAdvancePerChar = 4;
+  parser.viewportWidth = 160;
+  parser.viewportHeight = 64;
+  std::vector<uint32_t> starts;
+  parser.completePageFn = [&](std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t offset, uint32_t) {
+    starts.push_back(offset);
+  };
+  std::string html = "<html><body><table>";
+  // A row is kept atomic by the table layout; the anchor belongs to its
+  // rendered row's page, not whichever page was active during XML capture.
+  constexpr char text[] = "leftvalrightval";
+  for (int i = 0; i < 24; ++i) {
+    html += "<tr><td id='row" + std::to_string(i) + "'>leftval</td><td>rightval</td></tr>";
+  }
+  html += "</table></body></html>";
+  Storage.files[filepath] = html;
+  ASSERT_TRUE(parser.parseAndBuildPages());
+  ASSERT_GT(starts.size(), 2u);
+  for (int i : {0, 10, 20}) {
+    const uint32_t offset = i * (sizeof(text) - 1);
+    const auto expected =
+        static_cast<uint16_t>(std::upper_bound(starts.begin(), starts.end(), offset) - starts.begin() - 1);
+    const auto& anchors = parser.getAnchors();
+    EXPECT_NE(std::find(anchors.begin(), anchors.end(), std::make_pair("row" + std::to_string(i), expected)),
+              anchors.end());
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, LowHeapStillAdmitsOrdinaryAnchorsButStopsDenseGrowth) {
+  MemoryBudget::testHeap = {48U * 1024U, 20U * 1024U};
+  EXPECT_TRUE(parser.canQueueOptionalAnchor("first-note"));
+  EXPECT_TRUE(parser.canQueueOptionalAnchor("second-note"));
+  size_t accepted = 2;
+  while (accepted < 1024 && parser.canQueueOptionalAnchor("converter-anchor")) ++accepted;
+  EXPECT_GT(accepted, 2u);
+  EXPECT_LT(accepted, 1024u);
+  EXPECT_TRUE(parser.optionalAnchorBudgetExhausted);
+  EXPECT_LE(parser.optionalAnchorBytes, 4U * 1024U);
+}
+
 TEST_F(ChapterHtmlSlimParserTest, NamedAnchorCanBeIndexedForNavigation) {
   parser.completePageFn = [](std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t, uint32_t) {};
   Storage.files[filepath] =
@@ -3911,17 +4039,15 @@ TEST(ParsedTextFocusTest, ReservesForSegmentsAndTracksTheirSourceOffsets) {
 
 TEST_F(ChapterHtmlSlimParserTest, ChunkedAnchorsRetainOrderPagesAndReferencesAcrossGrowth) {
   for (int i = 0; i < 1100; ++i) {
-    parser.pendingAnchorId = "anchor-" + std::to_string(i);
-    parser.completedPageCount = i;
-    parser.flushPendingAnchor();
+    parser.pendingAnchors.push_back({"anchor-" + std::to_string(i), static_cast<uint32_t>(i)});
+    parser.resolvePendingAnchorsBefore(static_cast<uint32_t>(i + 1), static_cast<uint16_t>(i));
   }
   const auto& anchors = parser.getAnchors();
   ASSERT_EQ(anchors.size(), 1100u);
   const auto* first = &anchors.front();
   for (int i = 1100; i < 2200; ++i) {
-    parser.pendingAnchorId = "anchor-" + std::to_string(i);
-    parser.completedPageCount = i;
-    parser.flushPendingAnchor();
+    parser.pendingAnchors.push_back({"anchor-" + std::to_string(i), static_cast<uint32_t>(i)});
+    parser.resolvePendingAnchorsBefore(static_cast<uint32_t>(i + 1), static_cast<uint16_t>(i));
   }
   EXPECT_EQ(first, &anchors.front());
   for (size_t i = 0; i < anchors.size(); ++i) {

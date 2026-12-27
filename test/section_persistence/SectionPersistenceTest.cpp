@@ -74,7 +74,7 @@ std::optional<size_t> findSerializedPageMarker(const std::vector<uint8_t>& bytes
 }  // namespace
 
 namespace {
-constexpr uint8_t kFullVersion = 141;
+constexpr uint8_t kFullVersion = 142;
 constexpr uint8_t kPreDashPunctuationFullVersion = 128;
 constexpr uint8_t kPreDashPunctuationPartialVersion = 0x83;
 constexpr uint8_t kPreCaseFixFullVersion = 129;
@@ -90,7 +90,7 @@ constexpr uint8_t kPreImageAlignmentPartialVersion = 0xCF;
 constexpr uint8_t kPreFieldsetFullVersion = 93;
 constexpr uint8_t kPreFieldsetPartialVersion = 0xCE;
 constexpr uint8_t kS3BitmapFullVersion = 90;
-constexpr uint8_t kPartialVersion = 0xA8;
+constexpr uint8_t kPartialVersion = 0xA9;
 constexpr uint8_t kS3BitmapPartialVersion = 0xCB;
 constexpr uint8_t kC3BitmapFullVersion = 89;
 constexpr uint8_t kC3BitmapPartialVersion = 0xCA;
@@ -1411,10 +1411,11 @@ TEST_F(SectionPersistenceTest, RejectsPreviousCompleteAndSuspendedLayoutVersions
     }
     auto bytes = Storage.bytes(harness.section.filePath);
     ASSERT_GT(bytes.size(), sizeof(uint32_t));
-    for (const auto version : {uint8_t{140}, uint8_t{0xA7}, uint8_t{137}, uint8_t{0xA4}, uint8_t{136}, uint8_t{0xA3},
-                               uint8_t{0xA2}, uint8_t{135}, uint8_t{0xA1}, uint8_t{133}, uint8_t{0x86}, uint8_t{0xA0},
-                               partial ? kPreCaseFixPartialVersion : kPreCaseFixFullVersion,
-                               partial ? kPreDashPunctuationPartialVersion : kPreDashPunctuationFullVersion}) {
+    for (const auto version :
+         {uint8_t{141}, uint8_t{0xA8}, uint8_t{140}, uint8_t{0xA7}, uint8_t{137}, uint8_t{0xA4}, uint8_t{136},
+          uint8_t{0xA3}, uint8_t{0xA2}, uint8_t{135}, uint8_t{0xA1}, uint8_t{133}, uint8_t{0x86}, uint8_t{0xA0},
+          partial ? kPreCaseFixPartialVersion : kPreCaseFixFullVersion,
+          partial ? kPreDashPunctuationPartialVersion : kPreDashPunctuationFullVersion}) {
       bytes[sizeof(uint32_t)] = version;
       Storage.put(harness.section.filePath, bytes);
       Section reopened(harness.epub, 0, harness.renderer);
@@ -1727,8 +1728,11 @@ TEST_F(SectionPersistenceTest, ContentsSelectsLatestSubchapterAcrossAnchorBatche
     testTocEntries.push_back(entry);
   }
   h.begin(anchors);
-  EXPECT_EQ(h.section.getTocIndexForPage(65), 65);
+  EXPECT_EQ(h.section.findAnchorDuringBuild("chapter65"), std::nullopt);
+  EXPECT_EQ(h.section.getTocIndexForPage(65), 0);
   h.appendPages(70);
+  EXPECT_EQ(h.section.findAnchorDuringBuild("chapter65"), 65);
+  EXPECT_EQ(h.section.getTocIndexForPage(65), 65);
   ASSERT_TRUE(h.commit(kFullVersion));
   h.finishSuccessfulCommit();
   EXPECT_EQ(h.section.getTocIndexForPage(65), 65);

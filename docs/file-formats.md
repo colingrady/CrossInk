@@ -1395,7 +1395,14 @@ cache reset. Reading progress is kept.
 
 ## `section.bin`
 
-### Version 141 (current development)
+### Version 142 (current development)
+
+Complete sections use 142 and suspended sections use `0xA9`. Anchor page
+numbers are resolved from rendered page boundaries instead of the parser's
+current page. Existing complete and suspended layouts rebuild automatically,
+without changing saved reading positions or the binary payload.
+
+### Version 141
 
 Complete sections use 141 and suspended sections use `0xA8`. Both rebuild
 automatically so EPUB text transforms preserve Vietnamese uppercase and

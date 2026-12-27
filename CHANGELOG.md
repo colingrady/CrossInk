@@ -50,6 +50,7 @@
 
 - Preserve Vietnamese accented letters when EPUB publisher styling converts text to uppercase or lowercase.
 - Dismiss touchscreen toggle feedback inside the control drawer, and allow the top-edge swipe to reopen the drawer when touch is disabled.
+- Jump to the correct EPUB page when a link or footnote targets text in a long paragraph (adapted from CrossPoint #4924).
 - Show the saved EPUB chapter consistently when opening Dashboard Home.
 - Keep unrelated authors with similar names separate in the Library, including Cyrillic names (#1055).
 - Give longer translated button labels more room in the Lyra themes (adapted from CrossPoint #4956).
