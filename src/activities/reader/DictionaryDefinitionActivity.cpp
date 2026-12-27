@@ -48,7 +48,6 @@ static constexpr char kBullet[] = "- ";
 static constexpr const char kEtymologyTreeMarker[] = "Etymology tree";
 static constexpr int kDictionarySwitchTouchHeight = TouchActionButtons::kDefaultHeight;
 #if CROSSINK_APP_CAP_TOUCH
-static constexpr unsigned long kTouchDefinitionLookupHoldMs = 1000;
 static constexpr int kDictionaryCloseTouchSize = device_ui::pixels(48);
 #endif
 
@@ -1204,7 +1203,7 @@ bool DictionaryDefinitionActivity::handleTouchDictionaryLookup() {
     touchDictionaryLookupHandled_ = false;
     return false;
   }
-  if (touchDictionaryLookupHandled_ || heldMs < kTouchDefinitionLookupHoldMs) {
+  if (touchDictionaryLookupHandled_ || heldMs < SETTINGS.getReaderButtonLongPressDuration()) {
     return false;
   }
   touchDictionaryLookupHandled_ = true;

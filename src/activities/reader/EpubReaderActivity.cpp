@@ -133,7 +133,6 @@ void idleReaderDisplayDuringBuild() {
 #endif
 }
 
-constexpr unsigned long READER_LONG_PRESS_MS = 1000;
 // pagesPerRefresh now comes from SETTINGS.getRefreshFrequency()
 constexpr uint16_t DEFAULT_AUTO_PAGE_TURN_INTERVAL_S = 30;
 constexpr uint16_t MIN_AUTO_PAGE_TURN_INTERVAL_S = autoPageTurnInterval::MIN_SECONDS;
@@ -4821,7 +4820,7 @@ bool EpubReaderActivity::handleReaderLongPress() {
     touchDictionaryLookupHandled = false;
     return false;
   }
-  if (touchDictionaryLookupHandled || heldMs < READER_LONG_PRESS_MS) {
+  if (touchDictionaryLookupHandled || heldMs < SETTINGS.getReaderButtonLongPressDuration()) {
     return false;
   }
 

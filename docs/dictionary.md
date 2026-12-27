@@ -66,7 +66,8 @@ The **Look Up Word** option in the reader menu is only visible when a dictionary
 ### Touchscreen
 
 In an EPUB with the touchscreen enabled, touch and hold a
-word for about one second, then lift your finger to open its definition.
+word for 600 ms by default, then lift your finger to open its definition.
+Change the hold duration in **Settings > System > Advanced > Long-Press Duration**.
 Under **Settings > Controls > Taps & Gestures > Long-press Text**, choose
 **Clip** to save the word immediately or **Ask** to show the floating
 **Look Up** and **Clip** toolbar. Dragging across words opens the toolbar
@@ -79,7 +80,7 @@ is available without a dictionary; **Look Up** is disabled until one is active.
 The toolbar sits near the selection and hides while you drag. Press **Back** to clear the range,
 or tap outside the selection and toolbar to return to reading.
 
-From a definition, touch and hold a word for about one second to start another
+From a definition, touch and hold a word for the configured duration to start another
 lookup. Keep holding and drag to select a phrase, then lift your finger to look
 it up. Once word selection is open, touching a word starts the range
 immediately.

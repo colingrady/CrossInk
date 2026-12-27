@@ -1502,7 +1502,7 @@ void MappedInputManager::simulatorClearInputFrame() {
 }
 
 #if CROSSINK_APP_CAP_TOUCH
-void MappedInputManager::simulatorInjectTouchDown(const int x, const int y) {
+void MappedInputManager::simulatorInjectTouchDown(const int x, const int y, const unsigned long heldMs) {
   simulatorTouch.pressed = true;
   simulatorTouch.pressedThisFrame = true;
   simulatorTouch.releasedThisFrame = false;
@@ -1512,7 +1512,7 @@ void MappedInputManager::simulatorInjectTouchDown(const int x, const int y) {
   simulatorTouch.startY = y;
   simulatorTouch.currentX = x;
   simulatorTouch.currentY = y;
-  simulatorTouch.startedAt = millis();
+  simulatorTouch.startedAt = millis() - heldMs;
 }
 
 void MappedInputManager::simulatorInjectTouchMove(const int x, const int y) {

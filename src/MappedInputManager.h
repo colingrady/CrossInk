@@ -324,7 +324,7 @@ class MappedInputManager {
   void simulatorInjectRelease(Button button);
   void simulatorClearInputFrame();
 #if CROSSINK_APP_CAP_TOUCH
-  void simulatorInjectTouchDown(int x, int y);
+  void simulatorInjectTouchDown(int x, int y, unsigned long heldMs = 0);
   void simulatorInjectTouchMove(int x, int y);
   void simulatorInjectTouchRelease(int x, int y);
 #endif

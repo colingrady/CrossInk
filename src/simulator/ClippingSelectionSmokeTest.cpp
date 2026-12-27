@@ -527,6 +527,7 @@ bool ClippingSelectionSmokeTest::tick() {
   static int holdX = 0, holdY = 0, synonymX = 0, synonymY = 0;
   static uint8_t dictionaryDefinitionWaitTicks = 0;
   static int holdMode = 0;
+  static const uint16_t originalHoldDuration = SETTINGS.longPressDurationMs;
   if (millis() - lastStep < 250 || RenderLock::peek()) return false;
   lastStep = millis();
   auto* reader = dynamic_cast<EpubReaderActivity*>(activityManager.simulatorCurrentActivity());
@@ -848,10 +849,20 @@ bool ClippingSelectionSmokeTest::tick() {
       stage = 82;
       break;
     }
-    case 82:
+    case 82: {
       require(reader, "Long press did not return to reader");
-      mappedInputManager.simulatorInjectTouchDown(holdX, holdY);
+      // Exercise the actual reader touch route below and above the configured
+      // threshold, including settings default, minimum and maximum.
+      constexpr uint16_t settings[] = {250, 1200, 0};
+      SETTINGS.longPressDurationMs = settings[holdMode % 3];
+      const unsigned long threshold = SETTINGS.getReaderButtonLongPressDuration();
+      mappedInputManager.simulatorInjectTouchDown(holdX, holdY, threshold - 50);
+      require(!reader->handleReaderLongPress(), "Text selection fired before configured hold");
+      mappedInputManager.simulatorInjectTouchDown(holdX, holdY, threshold + 10);
+      require(reader->handleReaderLongPress(), "Text selection missed configured hold");
+      LOG_INF("SMOKE", "EPUB touch hold threshold %lu ms passed", threshold);
       break;
+    }
     case 83:
       if (!selection) {
         --stage;
@@ -927,6 +938,36 @@ bool ClippingSelectionSmokeTest::tick() {
           require(definition->historyStatus == LookupHistory::Status::AltForm && definition->historyWord == "bottom",
                   "Dictionary alternate form was not resolved automatically");
         capture(holdMode == 4 ? "word-hold-primary" : holdMode == 3 ? "word-hold-synonym" : "word-hold-fallback");
+        // The nested definition has its own long-press handler. Use its real
+        // laid-out word coordinates, then leave the original definition intact.
+        const auto savedDuration = SETTINGS.longPressDurationMs;
+        int nestedX = 0, nestedY = 0;
+        {
+          RenderLock lock;
+          definition->extractWordsFromLayout();
+          const auto* word = definition->navigator.getSelected();
+          require(word, "Definition has no selectable word");
+          nestedX = word->screenX + word->width / 2;
+          nestedY = word->screenY + definition->getLineHeight() / 2;
+          definition->navigator.reset();
+        }
+        const unsigned long threshold = SETTINGS.getReaderButtonLongPressDuration();
+        mappedInputManager.simulatorInjectTouchDown(nestedX, nestedY, threshold - 50);
+        require(!definition->handleTouchDictionaryLookup(), "Nested lookup fired before configured hold");
+        mappedInputManager.simulatorInjectTouchDown(nestedX, nestedY, threshold + 10);
+        require(definition->handleTouchDictionaryLookup() && definition->touchDragLookup_,
+                "Nested lookup missed configured hold");
+        LOG_INF("SMOKE", "Dictionary definition touch hold threshold %lu ms passed", threshold);
+        mappedInputManager.simulatorInjectTouchRelease(nestedX, nestedY);
+        mappedInputManager.simulatorClearInputFrame();
+        {
+          RenderLock lock;
+          definition->touchDragLookup_ = false;
+          definition->touchDictionaryLookupHandled_ = false;
+          definition->isWordSelectMode = false;
+          definition->navigator.reset();
+        }
+        SETTINGS.longPressDurationMs = savedDuration;
         mappedInputManager.simulatorInjectRelease(MappedInputManager::Button::Back);
         stage = 86;
       }
@@ -962,6 +1003,7 @@ bool ClippingSelectionSmokeTest::tick() {
         break;
       }
 
+      SETTINGS.longPressDurationMs = originalHoldDuration;
       reader->openWordSelect(false);
       stage = 22;
       break;

@@ -694,7 +694,7 @@ illustrated page opens it directly. Other Menu assignments keep their usual acti
   and 4×. Use the front and side buttons to pan. Back steps out and returns
   to the book from 2×. The first visit to a level can take a few seconds
   while the reader saves a copy on the SD card.
-- **Touch** — Hold a specific illustration for one second to open it full screen.
+- **Touch** — Hold a specific illustration for 600 ms by default (adjustable under **Settings > System > Advanced > Long-Press Duration**) to open it full screen.
   Tap to cycle through 2×, 3×, 4× and fit. Drag to pan or pinch on multitouch
   devices. Press Back, or return to fit and swipe from the left edge.
 
