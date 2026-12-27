@@ -816,10 +816,12 @@ void FrontlightPanelActivity::drawTouchscreenToast() {
   renderer.fillRect(x - padding, y, width + padding * 2, height, true);
   const Rect textArea{x, y + padding, width, height - padding * 2};
   UITheme::drawCenteredText(renderer, textArea, font, y + padding, title.c_str(), false);
-  int lineY = y + padding + lineHeight;
-  for (const auto& line : hint) {
-    UITheme::drawCenteredText(renderer, textArea, font, lineY, line.c_str(), false);
-    lineY += lineHeight;
+  if constexpr (deviceUsesGlobalTouchscreenLock()) {
+    int lineY = y + padding + lineHeight;
+    for (const auto& line : hint) {
+      UITheme::drawCenteredText(renderer, textArea, font, lineY, line.c_str(), false);
+      lineY += lineHeight;
+    }
   }
 }
 
