@@ -84,7 +84,11 @@ int main() {
   assert(tabs[0] >= 24 && tabs[0] + tabs[2] <= 528);
   assert(tabs[1] + tabs[3] <= 752 && tabs[3] == 57);
 #else
-#if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC
+#if FREEINK_DEVICE_PICCO
+  assert((defaults.edges == std::array<uint8_t, 4>{{3, 3, 3, 3}}));
+  assert((defaults.corners(0) == std::array<int, 4>{{0, 0, 7, 7}}));
+  assert((defaults.corners(2) == std::array<int, 4>{{7, 7, 0, 0}}));
+#elif FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC
   assert((defaults.edges == std::array<uint8_t, 4>{{9, 7, 3, 7}}));
 #elif defined(FREEINK_DEVICE_STICKY) && FREEINK_DEVICE_STICKY
   assert((defaults.edges == std::array<uint8_t, 4>{{0, 0, 0, 0}}));
@@ -92,10 +96,21 @@ int main() {
   assert((defaults.edges == std::array<uint8_t, 4>{{9, 3, 3, 3}}));
 #endif
   const auto panel = HalScreenCalibration::panelLayout();
+#if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_PICCO
+  for (const int width : {432, 752}) {
+    const auto row = panel.tabs(24, 400, width, 72, 480);
+    assert(row[2] == width * 82 / 100 && row[3] == 61);
+    assert(row[0] == 24 + (width - row[2]) / 2);
+    assert(row[1] == 411 + (defaults.cornerInsets[1] ? 2 : 1));
+    const auto clipped = panel.tabs(24, 400, width, 72, 472);
+    assert(clipped[1] + clipped[3] == 472);
+  }
+#else
   assert((defaults.corners(0) == std::array<int, 4>{{0, 0, 0, 0}}));
   assert(panel.headerOffsetY == 0 && panel.statusBarOffsetY == 0 && panel.tabBarOffsetY == 0);
   assert(!panel.statusBarAtCalibratedEdge);
   assert(panel.tabBarWidthPct == 100 && panel.tabBarHeightPct == 100);
+#endif
 #endif
   ScreenInsets calibrated{{{4, 12, 20, 32}}};
   calibrated.cornerInsets = {{60, 10}};

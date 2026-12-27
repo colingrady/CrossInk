@@ -52,7 +52,11 @@ constexpr const char* KEY = "bounds";
 ScreenInsets HalScreenCalibration::defaults() {
   // CrossInk's initial calibration is app policy, independent of SDK board
   // geometry. Saved device calibration continues to take precedence.
-#if defined(SIMULATOR)
+#if FREEINK_DEVICE_PICCO
+  return ScreenInsets{{{3, 3, 3, 3}}, {{0, 7}}};
+#elif defined(SIMULATOR_DEVICE_X4_PRO)
+  return ScreenInsets{{{9, 7, 3, 7}}};
+#elif defined(SIMULATOR)
   return ScreenInsets{};
 #elif defined(FREEINK_DEVICE_EEGO_A4) && FREEINK_DEVICE_EEGO_A4
   return ScreenInsets{{{10, 10, 10, 10}}};
@@ -76,6 +80,17 @@ PanelLayout HalScreenCalibration::panelLayout() {
   layout.tabBarOffsetY = 18;
   layout.tabBarHeightPct = 80;
   layout.tabBarWidthPct = 80;
+  return layout;
+#elif FREEINK_DEVICE_PICCO || FREEINK_DEVICE_X4PRO || defined(SIMULATOR_DEVICE_X4_PRO)
+  // Cover Grid draws icons and registers touch targets in the same fitted row.
+  PanelLayout layout;
+#if FREEINK_DEVICE_PICCO
+  layout.tabBarOffsetY = 2;
+#else
+  layout.tabBarOffsetY = 1;
+#endif
+  layout.tabBarHeightPct = 86;
+  layout.tabBarWidthPct = 82;
   return layout;
 #endif
   return {};

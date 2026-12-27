@@ -4445,7 +4445,9 @@ struct ScreenCalibrationSmokeTest {
     book->setupCacheDir();
     TxtReaderActivity reader(renderer, mappedInputManager, std::move(book), 1);
     reader.render(std::move(lock));
-    if (reader.totalPages < 3) return false;
+    // TXT counts are estimates until idle indexing reaches the target page.
+    reader.extendIndex(2);
+    if (reader.pageOffsets.size() < 3) return false;
     reader.currentPage = 2;
     const auto offset = reader.pageOffsets[reader.currentPage];
     const auto original = renderer.getViewableInsets();
@@ -11919,7 +11921,7 @@ class SimulatorSmokeTest {
       case 3: {
         auto* editor = dynamic_cast<ScreenCalibrationActivity*>(activityManager.simulatorCurrentActivity());
         if (!editor || editor->simulatorDraft() != calibrationExpected ||
-            renderer.getViewableInsets() != ScreenInsets{})
+            renderer.getViewableInsets() != HalScreenCalibration::defaults())
           fail("Calibration draft changed live geometry");
         renderCapture("calibration-edited-buttons");
         // Tune both corner rows with buttons, independently of edge calibration.
@@ -11931,7 +11933,8 @@ class SimulatorSmokeTest {
         addTap(MappedInputManager::Button::Confirm);
         for (int i = 0; i < 12; ++i) addTap(MappedInputManager::Button::Down);
         addTap(MappedInputManager::Button::Confirm);
-        calibrationExpected.cornerInsets = {{40, 12}};
+        calibrationExpected.adjustCorner(0, 40);
+        calibrationExpected.adjustCorner(1, 12);
         for (int i = 0; i < 2; ++i) addTap(MappedInputManager::Button::Down);
         addTap(MappedInputManager::Button::Confirm);
         inputScript.push_back(render("Calibration saved back to Settings", 4));
@@ -11969,7 +11972,7 @@ class SimulatorSmokeTest {
       }
       case 6: {
         auto* editor = dynamic_cast<ScreenCalibrationActivity*>(activityManager.simulatorCurrentActivity());
-        if (!editor || editor->simulatorDraft() != ScreenInsets{} ||
+        if (!editor || editor->simulatorDraft() != HalScreenCalibration::defaults() ||
             renderer.getViewableInsets() != calibrationExpected || HalScreenCalibration::load() != calibrationExpected)
           fail("Calibration Reset was not transactional");
         renderCapture("calibration-reset-draft");
