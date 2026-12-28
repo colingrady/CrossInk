@@ -110,6 +110,14 @@ struct PixelEntry {
   size_t offset = 0;
 };
 
+// No Unicode codepoint or marked 16-bit glyph ID can use this offset.
+// A layout hit can reuse an advance alone. Painting must fill in the bounds.
+constexpr uint32_t AdvanceOnly = UINT32_MAX;
+
+uint16_t advance16(int32_t value) {
+  return uint16_t(std::clamp<int32_t>(fp4::truncate26_6_to_4(value), 0, UINT16_MAX));
+}
+
 struct MetricEntry {
   uint64_t key = 0;
   EpdGlyph glyph{};
@@ -218,7 +226,7 @@ struct Runtime {
                     const uint8_t points, EpdGlyph& glyph) {
     const uint64_t key = cacheKey(cacheId, glyphOrCodepoint, points);
     auto& entry = cacheEntry(metricEntries, cacheIndex(cacheId, glyphOrCodepoint, points, MetricCacheSlots), key);
-    if (entry.key == key) {
+    if (entry.key == key && entry.glyph.dataOffset != AdvanceOnly) {
       glyph = entry.glyph;
       return true;
     }
@@ -235,10 +243,9 @@ struct Runtime {
 
     // Keep the final advance + kerning pixel snap from rounding twice.
     // Kerning retains its existing signed rounding below.
-    const auto advance16 = uint16_t(std::clamp<int32_t>(fp4::truncate26_6_to_4(metrics.advance26_6), 0, UINT16_MAX));
     glyph = {uint8_t(metrics.width),
              uint8_t(metrics.height),
-             advance16,
+             advance16(metrics.advance26_6),
              metrics.left,
              metrics.top,
              uint16_t((unsigned(metrics.width) * metrics.height + 3) / 4),
@@ -1025,6 +1032,27 @@ bool HalScalableFont::probeGlyph(const uint32_t cp, const uint8_t points) {
   if (!result) return false;
   return !result->width || !result->height || bitmap(&size, result);
 }
+int32_t HalScalableFont::layoutAdvance(const EpdFontData* data, uint32_t cp) {
+  if (!data || data->dynamicGlyphHandler != glyph || shaping::isGlyphToken(cp)) return -1;
+  auto& size = *static_cast<Size*>(data->glyphMissCtx);
+  auto& owner = *size.owner;
+  ScalableFontAccess access;
+  if (!owner.streamed_ || owner.streamFailureLogged_) return -1;
+  owner.fontDataFailure_ = false;
+  const auto ligature = cp >= 0xfb00 && cp <= 0xfb04 ? owner.ligatureGlyphs_[cp - 0xfb00] : 0;
+  const uint32_t id = ligature ? GlyphIdMarker | ligature : cp;
+  auto& rt = runtime();
+  const auto key = rt.cacheKey(owner.cacheId_, id, size.points);
+  auto& entry = rt.cacheEntry(rt.metricEntries, rt.cacheIndex(owner.cacheId_, id, size.points, MetricCacheSlots), key);
+  if (entry.key == key) return entry.glyph.advanceX;
+  const auto gid = ligature ? ligature : owner.font_.glyphId(cp);
+  const auto advance = owner.font_.advanceGlyph26_6(gid, scalableFontPixelSize26_6(size.points));
+  if (advance < 0 || owner.streamFailureLogged_) return -1;
+  const auto width = advance16(advance);
+  if (!rt.idlePrewarm || !entry.key) entry = {key, {0, 0, width, 0, 0, 0, AdvanceOnly}};
+  return width;
+}
+
 const EpdGlyph* HalScalableFont::glyph(void* ctx, uint32_t cp) {
   ScalableFontAccess access;
   auto& s = *static_cast<Size*>(ctx);
@@ -1071,10 +1099,13 @@ bool HalScalableFont::shape(void* ctx, const char* text, std::string* out) {
 
 int32_t HalScalableFont::shapingAdvance(void* ctx, uint32_t glyph) {
   auto& size = *static_cast<Size*>(ctx);
+  const auto pixels = scalableFontPixelSize26_6(size.points);
+  if (size.owner->streamed_ && !size.owner->streamFailureLogged_) {
+    const auto advance = size.owner->font_.advanceGlyph26_6(glyph, pixels);
+    if (advance >= 0 && !size.owner->streamFailureLogged_) return advance;
+  }
   freeink::font::FtFont::GlyphMetrics metrics;
-  return size.owner->font_.metricsGlyph26_6(glyph, scalableFontPixelSize26_6(size.points), metrics)
-             ? metrics.advance26_6
-             : -1;
+  return size.owner->font_.metricsGlyph26_6(glyph, pixels, metrics) ? metrics.advance26_6 : -1;
 }
 
 bool HalScalableFont::readSource(size_t offset, uint8_t* buffer, size_t count) {

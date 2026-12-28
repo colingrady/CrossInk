@@ -308,6 +308,7 @@ int main(int argc, char** argv) {
   size_t doubleRoundedSteps = 0;
   size_t shapedGlyphs = 0;
   for (size_t i = 0; i < builtin.size(); ++i) {
+    assert(HalScalableFont::layoutAdvance(builtin[i].atSize(12)->data, 'A') == -1);
     checkRuntimeAdvances(builtin[i], bytes[i], doubleRoundedSteps, shapedGlyphs);
   }
   assert(doubleRoundedSteps > 0);
@@ -345,10 +346,17 @@ int main(int argc, char** argv) {
       for (int i = 2; i < argc; ++i) totalFileBytes += family[i - 2].fileBytes() + 24 + 16 * tableCount(argv[i]);
       if (argc > 2) assert(openedBytes <= totalFileBytes);
     }
+    if (argc > 2) assert(HalScalableFont::layoutAdvance(family[0].atSize(12)->data, 0x10ffff) == -1);
     const auto renderGlyph = [&](int i, unsigned cp, unsigned size) {
       if (!family[i - 2].hasCodepoint(cp)) return true;
       const auto* data = family[i - 2].atSize(size)->data;
+      const auto advance = HalScalableFont::layoutAdvance(data, cp);
+      if (mode == FileMode::Stream) {
+        assert(advance >= 0);
+        assert(HalScalableFont::layoutAdvance(data, cp) == advance);
+      }
       const auto* glyph = data->dynamicGlyphHandler(data->glyphMissCtx, cp);
+      if (advance >= 0) assert(glyph && glyph->advanceX == advance);
       const auto* bitmap =
           glyph && glyph->width && glyph->height ? data->bitmapHandler(data->glyphMissCtx, glyph) : nullptr;
       if (!glyph || (glyph->width && glyph->height && !bitmap)) {

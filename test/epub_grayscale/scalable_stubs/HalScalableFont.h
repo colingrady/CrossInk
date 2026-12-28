@@ -6,6 +6,7 @@ class HalScalableFont {
  public:
   class IdlePrewarmScope {};
   enum class BitmapPreparation { Ready, Skipped, Failed };
+  static int32_t layoutAdvance(const EpdFontData*, uint32_t) { return -1; }
   inline static bool refused = false;
   static BitmapPreparation prepareIdleBitmap(const EpdFontData* data, const EpdGlyph* glyph) {
     refused = false;

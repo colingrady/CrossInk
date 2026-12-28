@@ -48,6 +48,8 @@ class HalScalableFont {
     bool previous_;
   };
   enum class BitmapPreparation { Ready, Skipped, Failed };
+  // 12.4 advance of a streamed primary glyph, or -1 to use normal fallback resolution.
+  static int32_t layoutAdvance(const EpdFontData* data, uint32_t cp);
   // Under IdlePrewarmScope: refusal is expected cache pressure, not a font error.
   static BitmapPreparation prepareIdleBitmap(const EpdFontData* data, const EpdGlyph* glyph);
   static constexpr size_t MaxFileBytes = 2 * 1024 * 1024;

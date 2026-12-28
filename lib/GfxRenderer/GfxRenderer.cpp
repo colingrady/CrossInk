@@ -3713,6 +3713,9 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, const EpdFo
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
   bool prevScaledSmallCap = false;
   const auto& font = fontIt->second;
+#if CROSSINK_SCALABLE_FONTS
+  const auto* primary = font.getData(style);
+#endif
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
     if (resolved.shaped && position.consume(cp)) continue;
     if (resolved.shaped && shaping::isGlyphToken(cp)) {
@@ -3737,8 +3740,12 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, const EpdFo
     } else if (characterSpacing == 0) {
       cp = font.applyLigatures(cp, text, style);
     }
-    cp = font.getFallbackCodepoint(cp, style);
-    const bool hasRealGlyph = font.findGlyphData(decoded, cp, style).glyph != nullptr;
+    int32_t advance = -1;
+#if CROSSINK_SCALABLE_FONTS
+    advance = HalScalableFont::layoutAdvance(primary, cp);
+#endif
+    if (advance < 0) cp = font.getFallbackCodepoint(cp, style);
+    const bool hasRealGlyph = advance >= 0 || font.findGlyphData(decoded, cp, style).glyph != nullptr;
 
     // Differential rounding: snap (previous advance + current kern) together,
     // matching drawText so measurement and rendering agree exactly.
@@ -3784,8 +3791,11 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, const EpdFo
       continue;
     }
 
-    const EpdGlyph* glyph = font.getGlyph(decoded, cp, style);
-    prevAdvanceFP = glyph ? glyph->advanceX : 0;
+    if (advance < 0) {
+      const EpdGlyph* glyph = font.getGlyph(decoded, cp, style);
+      advance = glyph ? glyph->advanceX : 0;
+    }
+    prevAdvanceFP = advance;
     if ((style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
       prevAdvanceFP = halfAdvanceFP(prevAdvanceFP);
     } else if (scaledSmallCap) {
