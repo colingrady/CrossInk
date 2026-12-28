@@ -16159,6 +16159,23 @@ class SimulatorSmokeTest {
       inputScript.push_back(touchRelease(width / 2, endY));
       inputScript.push_back(render("Home swipe result", 4));
     };
+    // The live adjustment and the release must use the same side band.
+    const int band = std::max(32, width * (device_ui::scaled ? 6 : 8) / 100);
+    for (const int x : {band - 1, band, width - band - 1, width - band}) {
+      const bool inside = x < band || x >= width - band;
+      MappedInputManager::EdgeSlideProgress progress;
+      mappedInputManager.simulatorInjectTouchDown(x, height / 2);
+      if (mappedInputManager.getEdgeSlideProgress(progress) != inside) fail("Unexpected edge start at %d", x);
+      mappedInputManager.simulatorClearInputFrame();
+      mappedInputManager.simulatorInjectTouchMove(x, height / 4);
+      if (mappedInputManager.getEdgeSlideProgress(progress) != inside || (progress.distance > 0) != inside)
+        fail("Unexpected live edge slide at %d", x);
+      mappedInputManager.simulatorInjectTouchRelease(x, height / 4);
+      if (mappedInputManager.getEdgeSlideProgress(progress) != inside || progress.finished != inside ||
+          (progress.distance > 0) != inside)
+        fail("Unexpected edge release at %d", x);
+      mappedInputManager.simulatorClearInputFrame();
+    }
     // Back must win over row-reveal gestures, including in empty folders and pickers.
     if (!Storage.mkdir("/books/back-swipe/empty", true)) fail("Failed to create browser Back swipe fixture");
     const auto openBrowser = [&](const char* path, FileBrowserActivity::Mode mode) {
@@ -16179,7 +16196,11 @@ class SimulatorSmokeTest {
     for (const auto mode : {FileBrowserActivity::Mode::Books, FileBrowserActivity::Mode::PickFirmware,
                             FileBrowserActivity::Mode::PickDirectory}) {
       openBrowser("/books/back-swipe/empty", mode);
-      horizontalSwipe(8, width / 2, height / 2);
+      // An ordinary right swipe just outside the Back zone stays in the folder.
+      const int backLimit = width * (device_ui::scaled ? 18 : 25) / 100;
+      horizontalSwipe(backLimit + 1, width / 2, height / 2);
+      checkBrowser("/books/back-swipe/empty");
+      horizontalSwipe(backLimit, width / 2, height / 2);
       checkBrowser("/books/back-swipe");
       horizontalSwipe(8, width / 2, height / 2);
       checkBrowser("/books");
@@ -16226,7 +16247,10 @@ class SimulatorSmokeTest {
     inputScript.push_back(render("TXT before Home swipe regression", 12));
     inputScript.push_back(assertActivity("TxtReader"));
     addTap(MappedInputManager::Button::Confirm);
-    inputScript.push_back(render("TXT without sharing popup", 4));
+    inputScript.push_back(render("TXT auto-fit line spacing options", 4));
+    // Confirm now opens a popup that consumes gestures until dismissed.
+    addTap(MappedInputManager::Button::Back);
+    inputScript.push_back(render("TXT after dismissing options", 4));
     inputScript.push_back(assertActivity("TxtReader"));
     swipe(height * 3 / 4, height / 3);
     inputScript.push_back(assertActivity("TxtReader"));

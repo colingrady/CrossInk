@@ -43,3 +43,31 @@ TEST(EdgeSlide, LeavesCenterAndDiagonalGesturesAlone) {
   EXPECT_EQ(EdgeSlide::directionFor(10, 400, 60, 340, 800, 480), EdgeSlide::Direction::None);
   EXPECT_EQ(EdgeSlide::directionFor(790, 500, 720, 350, 800, 800), EdgeSlide::Direction::None);
 }
+
+TEST(EdgeSlide, NarrowsOnlyDenseScreenEdges) {
+  EXPECT_EQ(EdgeSlide::backSwipeLimit(480, false), 120);
+  EXPECT_EQ(EdgeSlide::bandWidth(480, false), 38);
+  EXPECT_EQ(EdgeSlide::backSwipeLimit(800, false), 200);
+  EXPECT_EQ(EdgeSlide::bandWidth(800, false), 64);
+  EXPECT_EQ(EdgeSlide::backSwipeLimit(684, true), 123);
+  EXPECT_EQ(EdgeSlide::bandWidth(684, true), 41);
+  EXPECT_EQ(EdgeSlide::backSwipeLimit(1216, true), 218);
+  EXPECT_EQ(EdgeSlide::bandWidth(1216, true), 72);
+}
+
+TEST(EdgeSlide, DenseSlidesMustStartAndStayInsideEitherEdge) {
+  for (int width : {684, 1216}) {
+    const int height = width == 684 ? 1216 : 684;
+    const int band = EdgeSlide::bandWidth(width, true);
+    for (bool left : {true, false}) {
+      const int inside = left ? band - 1 : width - band;
+      const int outside = left ? band : width - band - 1;
+      const auto slide = [&](int start, int end) {
+        return EdgeSlide::directionFor(start, 400, end, 300, width, height, true);
+      };
+      EXPECT_EQ(slide(inside, inside), left ? EdgeSlide::Direction::LeftUp : EdgeSlide::Direction::RightUp);
+      EXPECT_EQ(slide(outside, inside), EdgeSlide::Direction::None);
+      EXPECT_EQ(slide(inside, outside), EdgeSlide::Direction::None);
+    }
+  }
+}

@@ -14,6 +14,7 @@
 #if CROSSINK_APP_CAP_TOUCH
 #include <CrossInkHalFrontlight.h>
 
+#include "components/DeviceUiScale.h"
 #include "components/TouchRegistry.h"
 #endif
 #include "components/UITheme.h"
@@ -25,7 +26,6 @@
 namespace {
 using ButtonIndex = uint8_t;
 constexpr ButtonIndex kNoButton = UINT8_MAX;
-constexpr float LEFT_EDGE_BACK_GESTURE_FRAC_X = 0.25f;
 constexpr float BOTTOM_EDGE_HOME_GESTURE_FRAC_Y = 0.06f;
 constexpr float READER_BOTTOM_EDGE_HOME_GESTURE_FRAC_Y = 0.12f;
 constexpr float TOP_EDGE_MENU_GESTURE_FRAC_Y = 0.14f;
@@ -708,7 +708,12 @@ bool MappedInputManager::wasFrontButtonHintTouchedDown(const uint8_t buttonIndex
   return wasRegistryTargetTouchedDown(TouchRegistry::Kind::Button, id) && id == buttonIndex;
 }
 
-bool MappedInputManager::wasScreenTouchReleased() const { return gpio.wasTouchReleased(); }
+bool MappedInputManager::wasScreenTouchReleased() const {
+#ifdef SIMULATOR
+  if (simulatorTouch.releasedThisFrame) return !suppressSimulatedTouchContact;
+#endif
+  return gpio.wasTouchReleased();
+}
 
 bool MappedInputManager::wasTapInRect(const int x, const int y, const int width, const int height) const {
   int tx = 0;
@@ -863,7 +868,7 @@ bool MappedInputManager::getEdgeSlideProgress(EdgeSlideProgress& progress) {
     edgeSlideSide = EdgeSlide::None;
     return progress.finished;
   }
-  const int band = ::EdgeSlide::bandWidth(width);
+  const int band = ::EdgeSlide::bandWidth(width, device_ui::scaled);
   int x = 0;
   int y = 0;
   if (wasScreenTouchDown(x, y)) {
@@ -891,7 +896,8 @@ bool MappedInputManager::getEdgeSlideProgress(EdgeSlideProgress& progress) {
     } else {
       edgeSlideLastX = x;
       edgeSlideLastY = y;
-      progress.direction = ::EdgeSlide::directionFor(edgeSlideStartX, edgeSlideStartY, x, y, width, height);
+      progress.direction =
+          ::EdgeSlide::directionFor(edgeSlideStartX, edgeSlideStartY, x, y, width, height, device_ui::scaled);
       edgeSlideQualified = progress.direction != EdgeSlide::None;
       if (edgeSlideQualified) progress.distance = std::abs(y - edgeSlideStartY);
     }
@@ -922,7 +928,8 @@ bool MappedInputManager::getEdgeSlideProgress(EdgeSlideProgress& progress) {
     progress.leftEdgeBand = true;
     return true;
   }
-  progress.direction = ::EdgeSlide::directionFor(edgeSlideStartX, edgeSlideStartY, x, y, width, height);
+  progress.direction =
+      ::EdgeSlide::directionFor(edgeSlideStartX, edgeSlideStartY, x, y, width, height, device_ui::scaled);
   if (progress.direction != EdgeSlide::None) progress.distance = std::abs(y - edgeSlideStartY);
   edgeSlideSide = EdgeSlide::None;
   return true;
@@ -953,7 +960,7 @@ bool MappedInputManager::wasBackGesture() const {
   int ex = 0;
   int ey = 0;
   if (!decodeSwipe(sx, sy, ex, ey)) return false;
-  const bool hit = sx <= renderer.getScreenWidth() * LEFT_EDGE_BACK_GESTURE_FRAC_X && ex > sx &&
+  const bool hit = sx <= ::EdgeSlide::backSwipeLimit(renderer.getScreenWidth(), device_ui::scaled) && ex > sx &&
                    std::abs(ex - sx) > std::abs(ey - sy);
   if (hit) rememberTouchHeldTime();
   return hit;
