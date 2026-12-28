@@ -3323,12 +3323,9 @@ struct ScreenCalibrationSmokeTest {
               const bool empty = coverMode == 2;
               book.coverBmpPath = coverMode == 1 ? "/calibration-cover.bmp" : "";
               renderer.clearScreen();
-              const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-              const auto& metrics = UITheme::getInstance().getMetrics();
-              const int top = metrics.homeTopPadding + UITheme::getHeaderRect(renderer, 0).y - metrics.topPadding;
               bool rendered = false, stored = false, restored = false;
               GUI.drawRecentBookCover(
-                  renderer, Rect{safe.x, top, safe.width, metrics.homeCoverTileHeight},
+                  renderer, CalibratedThemeLayout::homeTile(renderer),
                   empty ? std::vector<RecentBook>{} : std::vector<RecentBook>{book}, 0, rendered, stored, restored,
                   [] { return false; }, &stats, 42.0f, &global, "A long chapter title that must stay above the footer");
               // Touch devices leave the hint strip empty, so the tall Dashboard uses it.
@@ -3378,10 +3375,7 @@ struct ScreenCalibrationSmokeTest {
       // retained cover after a stats toggle must equal a completely fresh draw.
       renderer.setOrientation(GfxRenderer::Portrait);
       renderer.setViewableInsets(cases[2]);
-      const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-      const auto& metrics = UITheme::getInstance().getMetrics();
-      const int top = metrics.homeTopPadding + UITheme::getHeaderRect(renderer, 0).y - metrics.topPadding;
-      const Rect content{safe.x, top, safe.width, metrics.homeCoverTileHeight};
+      const Rect content = CalibratedThemeLayout::homeTile(renderer);
       const auto cover = theme == CrossPointSettings::DASHBOARD ? DashboardTheme::getHomeCoverRect(renderer)
                                                                 : MinimalTheme::getHomeCoverRect(renderer);
       if (!themeCoverFixture(epub, cover.width, cover.height, true)) return false;
@@ -3572,11 +3566,9 @@ struct ScreenCalibrationSmokeTest {
         home.loadRecentCovers(metrics.homeCoverHeight);
         if (!thumbnailFits(path, cover)) return false;
         bool rendered = false, stored = false, restored = false;
-        const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-        const int top = metrics.homeTopPadding + UITheme::getHeaderRect(renderer, 0).y - metrics.topPadding;
         renderer.clearScreen();
-        GUI.drawRecentBookCover(renderer, Rect{safe.x, top, safe.width, metrics.homeCoverTileHeight}, {book}, 0,
-                                rendered, stored, restored, [] { return false; });
+        GUI.drawRecentBookCover(renderer, CalibratedThemeLayout::homeTile(renderer), {book}, 0, rendered, stored,
+                                restored, [] { return false; });
         capture(std::string(dashboard ? "dashboard" : "minimal") + "-generated-" +
                 (orientation == GfxRenderer::Portrait ? "portrait" : "landscape"));
         // Sleep and Stats Sleep can reserve different amounts of space.
@@ -3649,11 +3641,9 @@ struct ScreenCalibrationSmokeTest {
         RecentBook recent = book;
         if (!withPath) recent.coverBmpPath.clear();
         bool rendered = false, stored = false, restored = false;
-        const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-        const int top = metrics.homeTopPadding + UITheme::getHeaderRect(renderer, 0).y - metrics.topPadding;
         renderer.clearScreen();
-        GUI.drawRecentBookCover(renderer, Rect{safe.x, top, safe.width, metrics.homeCoverTileHeight}, {recent}, 0,
-                                rendered, stored, restored, [] { return false; });
+        GUI.drawRecentBookCover(renderer, CalibratedThemeLayout::homeTile(renderer), {recent}, 0, rendered, stored,
+                                restored, [] { return false; });
       };
       drawHome(false);
       const std::vector<uint8_t> missing(renderer.getFrameBuffer(),
