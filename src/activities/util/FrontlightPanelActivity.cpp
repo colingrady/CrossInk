@@ -646,9 +646,6 @@ void FrontlightPanelActivity::drawHeader() {
     const std::string visibleTitle =
         renderer.truncatedText(titleFontId, context.bookTitle.c_str(), titleWidth, EpdFontFamily::BOLD);
     renderer.drawText(titleFontId, titleX, titleY, visibleTitle.c_str(), true, EpdFontFamily::BOLD);
-  } else if (!context.showReaderDetails) {
-    const int titleY = headerBottom - HEADER_CONTENT_BOTTOM_GAP - renderer.getLineHeight(UI_12_FONT_ID);
-    UITheme::drawCenteredText(renderer, header, UI_12_FONT_ID, titleY, tr(STR_FRONTLIGHT), true);
   }
 
   if (context.activeReaderBook) {
