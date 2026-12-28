@@ -100,6 +100,7 @@
 - Wrap EPUB text around a one-letter opening word such as “A” or “I” without leaving a large gap below the first line.
 - Keep **Prepare Books While Charging** from skipping books when internal memory is fragmented and enough PSRAM is available.
 - Give **Sync on Sleep** more time to retrieve progress from slow servers before indexing books while charging.
+- Align screen headings with the calibrated side margins on EEGO A4.
 
 ## [v2.1.0] - 2026-12-22
 

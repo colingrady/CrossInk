@@ -2682,8 +2682,9 @@ Namespace `screen-cal`, key `bounds`, stored on the device rather than SD.
 Version 2 is ten bytes: `S`, `C`, version (`2`), four portrait edge insets
 (top/right/bottom/left, 0–32 pixels), top and bottom portrait corner clearances
 (0–96 pixels each), then XOR of the preceding nine bytes. Corner clearances
-set horizontal bounds for status bars and headers; they do not move the bars
-vertically or shrink the reading viewport. They rotate with the physical corners.
+rotate with the physical corners and set horizontal bounds for status bars and
+most headers. EEGO A4 headers use the calibrated side edges. Vertical positions
+and the reading viewport follow the edge insets.
 Save writes all six values together; Reset and Cancel only affect the working
 copy until Save. Eight-byte version 1 records retain their four edges and inherit
 the device's default corner clearances; the next saved adjustment writes version 2.

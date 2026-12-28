@@ -74,6 +74,8 @@ PanelLayout HalScreenCalibration::panelLayout() {
   // without changing the layout policy of other SDK consumers.
   PanelLayout layout;
   layout.headerOffsetY = 6;
+  // Navigation titles sit below the rounded corners. Only the status row needs that clearance.
+  layout.headerUsesCornerInsets = false;
   layout.statusBarOffsetY = 6;
   // Reader bars use the calibrated edge, just as the bottom bar does.
   layout.statusBarAtCalibratedEdge = true;

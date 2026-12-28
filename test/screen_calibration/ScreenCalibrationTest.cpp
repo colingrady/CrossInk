@@ -127,6 +127,16 @@ int main() {
   for (unsigned rotation = 0; rotation < 4; ++rotation) {
     assert(panel.topStatusBarY(cornerDraft, rotation, 12) == panel.topStatusBarY(calibrated, rotation, 12));
     assert(cornerDraft.rotated(rotation).edges[2] == calibrated.rotated(rotation).edges[2]);
+    const auto edges = calibrated.rotated(rotation).edges;
+#if FREEINK_DEVICE_EEGO_A4
+    assert((panel.headerSideInsets(defaults, rotation) == std::array<int, 2>{10, 10}));
+    assert((panel.headerSideInsets(calibrated, rotation) == std::array<int, 2>{edges[3], edges[1]}));
+    assert(panel.headerSideInsets(cornerDraft, rotation) == panel.headerSideInsets(calibrated, rotation));
+#else
+    const auto corners = calibrated.corners(rotation);
+    assert((panel.headerSideInsets(calibrated, rotation) ==
+            std::array<int, 2>{std::max<int>(edges[3], corners[0]), std::max<int>(edges[1], corners[1])}));
+#endif
   }
   const std::array<std::array<uint8_t, 4>, 4> expected{
       {{{4, 12, 20, 32}}, {{32, 4, 12, 20}}, {{20, 32, 4, 12}}, {{12, 20, 32, 4}}}};

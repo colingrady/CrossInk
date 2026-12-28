@@ -413,14 +413,13 @@ int UITheme::getTopStatusBarY(const GfxRenderer& renderer) {
 }
 
 Rect UITheme::getHeaderRect(const GfxRenderer& renderer, const int height) {
-  const auto insets = renderer.getViewableInsets().rotated(static_cast<unsigned>(renderer.getOrientation()));
+  const auto& insets = renderer.getViewableInsets();
+  const auto orientation = static_cast<unsigned>(renderer.getOrientation());
   // drawDisplayStatusBar adds the existing board offset exactly once.
-  const int y =
-      std::max(static_cast<int>(insets.edges[0]), getTopStatusBarY(renderer) - getTopStatusBarInset(renderer));
+  const int y = std::max(static_cast<int>(insets.rotated(orientation).edges[0]),
+                         getTopStatusBarY(renderer) - getTopStatusBarInset(renderer));
   const auto panel = HalScreenCalibration::panelLayout();
-  const auto corners = renderer.getViewableInsets().corners(static_cast<unsigned>(renderer.getOrientation()));
-  const int left = std::max<int>(insets.edges[3], corners[0]);
-  const int right = std::max<int>(insets.edges[1], corners[1]);
+  const auto [left, right] = panel.headerSideInsets(insets, orientation);
   return Rect{left, y + panel.headerOffsetY, renderer.getScreenWidth() - left - right, height};
 }
 
