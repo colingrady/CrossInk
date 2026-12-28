@@ -232,6 +232,14 @@ inline bool hasHeapForOptionalEpubRebuild(const char* tag, const char* action, c
   return false;
 }
 
+// Charging preparation can use PSRAM for inflate and layout scratch. Keep
+// the full internal free-byte floor and a contiguous text-layout block.
+inline bool hasHeapForChargingPreparation(const char* action, const int spineIndex) {
+  const auto block = canAllocatePsram(OPTIONAL_EPUB_REBUILD_MIN_MAX_ALLOC) ? EPUB_TEXT_LAYOUT_MIN_MAX_ALLOC
+                                                                           : OPTIONAL_EPUB_REBUILD_MIN_MAX_ALLOC;
+  return hasHeapForOptionalEpubRebuild("CHG", action, spineIndex, OPTIONAL_EPUB_REBUILD_MIN_FREE, block);
+}
+
 inline bool hasHeapForImageDecoder(const char* tag, const char* decoderName, const uint32_t decoderApproxBytes) {
   const auto heap = snapshot();
   const uint32_t minFree = decoderApproxBytes + IMAGE_DECODER_HEADROOM;

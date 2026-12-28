@@ -8,6 +8,36 @@ struct MemoryPoolPolicyTest : testing::Test {
   void SetUp() override { fakeheap::reset(); }
   void TearDown() override { EXPECT_TRUE(fakeheap::live.empty()); }
 };
+TEST_F(MemoryPoolPolicyTest, ChargingUsesAvailablePsramAndKeepsInternalHeadroom) {
+  using namespace MemoryBudget;
+  fakeheap::internal = {320 * 1024, 140824, 36852};
+  EXPECT_TRUE(hasHeapForChargingPreparation("open book", 0));
+  EXPECT_TRUE(hasHeapForChargingPreparation("prepare chapter", 1));
+  fakeheap::external.largest = 49151;
+  EXPECT_FALSE(hasHeapForChargingPreparation("prepare chapter", 1));
+  fakeheap::external.largest = 49152;
+  fakeheap::external.free = EPUB_PSRAM_RESERVE + 49151;
+  EXPECT_FALSE(hasHeapForChargingPreparation("open book", 0));
+  ++fakeheap::external.free;
+  EXPECT_TRUE(hasHeapForChargingPreparation("open book", 0));
+  fakeheap::internal.largest = 32767;
+  EXPECT_FALSE(hasHeapForChargingPreparation("prepare chapter", 1));
+  fakeheap::internal = {320 * 1024, 98303, 36852};
+  EXPECT_FALSE(hasHeapForChargingPreparation("open book", 0));
+}
+
+TEST_F(MemoryPoolPolicyTest, ChargingWithoutPsramKeepsOriginalLimits) {
+  fakeheap::reset(false);
+  fakeheap::internal = {320 * 1024, 140824, 36852};
+  EXPECT_FALSE(MemoryBudget::hasHeapForChargingPreparation("open book", 0));
+  fakeheap::internal = {320 * 1024, 98304, 49152};
+  EXPECT_TRUE(MemoryBudget::hasHeapForChargingPreparation("prepare chapter", 1));
+  --fakeheap::internal.largest;
+  EXPECT_FALSE(MemoryBudget::hasHeapForChargingPreparation("prepare chapter", 1));
+  fakeheap::internal = {320 * 1024, 98303, 49152};
+  EXPECT_FALSE(MemoryBudget::hasHeapForChargingPreparation("open book", 0));
+}
+
 TEST_F(MemoryPoolPolicyTest, ReaderSampleCanUseFragmentedX3HeapAfterReclaim) {
   using namespace MemoryBudget;
   EXPECT_FALSE(hasHeapForReaderSample({38796, 31732}));

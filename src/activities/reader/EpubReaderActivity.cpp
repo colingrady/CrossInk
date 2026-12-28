@@ -11812,8 +11812,7 @@ class SleepBookLayout {
 bool EpubReaderActivity::prepareBookWhileCharging(const std::string& path, GfxRenderer& renderer,
                                                   const SectionBuildOptions& options, bool (*beginWork)(void*),
                                                   void* workContext) {
-  if (options.isCancellationRequested() || !MemoryBudget::hasHeapForOptionalEpubRebuild("CHG", "open book", 0))
-    return false;
+  if (options.isCancellationRequested() || !MemoryBudget::hasHeapForChargingPreparation("open book", 0)) return false;
   auto epub = makeUniqueNoThrow<Epub>(path, "/.crosspoint");
   if (!epub) {
     LOG_ERR("CHG", "Cannot allocate book");
@@ -11890,7 +11889,7 @@ bool EpubReaderActivity::prepareBookWhileCharging(const std::string& path, GfxRe
       continue;
     }
     // loadSectionFile closes its handle before returning, including for partials.
-    if (!MemoryBudget::hasHeapForOptionalEpubRebuild("CHG", "prepare chapter", spine)) return false;
+    if (!MemoryBudget::hasHeapForChargingPreparation("prepare chapter", spine)) return false;
     GfxRenderer::FrameBufferLoan loan(renderer);
     if (!checkedImages) {
       epub->ensureOptimizerImageIndex();
