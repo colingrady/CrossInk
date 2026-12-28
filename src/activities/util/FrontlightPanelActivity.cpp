@@ -38,6 +38,7 @@
 #include "components/icons/touchscreenStateIcons.h"
 #include "fontIds.h"
 #include "util/ReaderBookProgress.h"
+#include "util/ReaderStatusBarConfig.h"
 
 namespace fui = freeink::ui;
 
@@ -396,12 +397,27 @@ Rect FrontlightPanelActivity::homeButtonRect() const {
   return Rect{header.x + header.width - width, header.y, width, header.height};
 }
 
+Rect FrontlightPanelActivity::panelHeaderRect() const {
+  if (context.activeReaderBook) return TouchHeaderBackButton::headerRect(renderer, mappedInput);
+
+  auto header = UITheme::getHeaderRect(renderer, 0);
+  const int statusBottom = UITheme::getTopStatusBarY(renderer) + ReaderStatusBarConfig::TOP_TEXT_INSET +
+                           UITheme::getDisplayStatusBarTextHeight(renderer);
+  header.height = std::max(0, statusBottom - header.y) + device_ui::pixels(4);
+  return header;
+}
+
+int FrontlightPanelActivity::panelHeaderBottom() const {
+  const auto header = panelHeaderRect();
+  return header.y + header.height;
+}
+
 int FrontlightPanelActivity::computePanelBottom() {
   // Mirror buildPanelScreen's takeTop/spacer sequence so the frame, content
   // margin, and dismiss threshold land on the same edge.
   const auto tokens = uiThemeTokens(uiTarget);
   const int16_t lh = uiTarget.lineHeight(tokens.bodyText.font);
-  int y = TouchHeaderBackButton::contentTop(renderer, mappedInput);
+  int y = panelHeaderBottom();
   prepareChapterLines(2);
   if (context.showReaderDetails) {
     const int16_t titleLh = uiTarget.lineHeight(tokens.titleText.font);
@@ -539,10 +555,8 @@ void FrontlightPanelActivity::buildPanelScreen(UiApp::ScreenType& screen) {
   const fui::Rect sheetContent = fui::sheetContentRect(sheetRect, sheet);
   drawerHandleRect = DrawerHandle::registerTap(screen.frame(), sheetContent, sheet, ACTION_DISMISS);
   const int16_t bottomInset = static_cast<int16_t>(renderer.getScreenHeight() - sheetContent.bottom());
-  setUiContentMargin(
-      screen, renderer,
-      fui::Insets{static_cast<int16_t>(TouchHeaderBackButton::contentTop(renderer, mappedInput) + bookSummaryHeight()),
-                  0, bottomInset, 0});
+  setUiContentMargin(screen, renderer,
+                     fui::Insets{static_cast<int16_t>(panelHeaderBottom() + bookSummaryHeight()), 0, bottomInset, 0});
 
   const fui::Rect actionBar = screen.takeBottom(ACTION_BAR_HEIGHT);
 #ifdef SIMULATOR
@@ -630,7 +644,7 @@ void FrontlightPanelActivity::buildPanelScreen(UiApp::ScreenType& screen) {
 }
 
 void FrontlightPanelActivity::drawHeader() {
-  const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
+  const Rect header = panelHeaderRect();
   // The drawer uses the Display status bar even when opened from a reader.
   GUI.drawHeader(renderer, header, "", nullptr, false);
   const int headerBottom = header.y + header.height;
@@ -728,7 +742,7 @@ int FrontlightPanelActivity::bookSummaryHeight() const {
 
 void FrontlightPanelActivity::drawBookProgress() {
   if (!showsBookProgress()) return;
-  const int y = TouchHeaderBackButton::contentTop(renderer, mappedInput);
+  const int y = panelHeaderBottom();
   char progress[96];
   formatReaderBookProgress(progress, sizeof(progress), context.bookDetails.chapterPage,
                            context.bookDetails.chapterPageCount, context.bookDetails.chapterPageCountEstimated,

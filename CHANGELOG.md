@@ -52,7 +52,7 @@
 - Reduce SD card reads when laying out text with streamed TrueType fonts.
 - Give the bottom buttons more room below the covers in Cover Grid on Picco and X4 Pro. New Picco calibrations also leave more room at the top and keep text clear of the rounded bottom corners.
 - Include CPU clock-transition details, additional registers, and instruction readback in ESP32-C3 crash reports (#1073).
-- Remove the standalone date from the top drawer on touch devices. Date remains available as a status bar item.
+- Remove the standalone date from the top drawer on touch devices and bring the Home drawer’s light controls closer to the status bar.
 
 ### Fixed
 
