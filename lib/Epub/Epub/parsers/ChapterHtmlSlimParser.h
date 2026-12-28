@@ -96,6 +96,7 @@ class ChapterHtmlSlimParser {
   std::string rubyTextBuffer;
   std::unique_ptr<Page> currentPage = nullptr;
   int16_t currentPageNextY = 0;
+  size_t fixedDropCapElements = 0;
   uint32_t currentPageVisibleOffset = 0;
   uint32_t currentPageReferenceOffset = 0;
   bool currentPageVisibleOffsetSet = false;

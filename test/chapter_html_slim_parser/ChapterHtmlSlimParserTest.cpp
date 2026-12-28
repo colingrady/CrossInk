@@ -4273,6 +4273,72 @@ TEST_F(ChapterHtmlSlimParserTest, AutoFitLineSpacingPreservesPageBreaksAndFillsT
   }
 }
 
+TEST_F(ChapterHtmlSlimParserTest, AutoFitLineSpacingOnlyExpandsRowsBelowDropCap) {
+  ASSERT_TRUE(
+      cssParser.processRuleBlockWithStyle("p.opening::first-letter", CssParser::parseInlineStyle("initial-letter:3")));
+  renderer.textAdvancePerChar = 8;
+  Storage.files[filepath] =
+      "<html><body><p class='opening'>Opening second third fourth fifth sixth seventh eighth ninth tenth eleventh "
+      "twelfth thirteen fourteen fifteen sixteen</p></body></html>";
+  const auto parse = [&](bool fit, bool ruled, int rows) {
+    std::vector<std::unique_ptr<Page>> pages;
+    ChapterHtmlSlimParser reader(
+        epub, filepath, renderer, 0, 1.3f, false, false, 0, 80, rows * 21 + 6, false, false, false, 0,
+        [&](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t, uint32_t) { pages.push_back(std::move(page)); },
+        true, "", "", 0, {}, nullptr, &cssParser);
+    reader.setRuled(ruled);
+    reader.setAutoFitLineSpacing(fit);
+    EXPECT_TRUE(reader.parseAndBuildPages());
+    return pages;
+  };
+  for (bool ruled : {false, true}) {
+    const auto baseline = parse(false, ruled, 6);
+    const auto fitted = parse(true, ruled, 6);
+    ASSERT_GE(fitted.size(), 2u);
+    ASSERT_EQ(fitted.size(), baseline.size());
+    const auto& before = baseline.front()->elements;
+    const auto& after = fitted.front()->elements;
+    ASSERT_EQ(before.size(), 7u);
+    ASSERT_EQ(after.size(), before.size());
+    ASSERT_EQ(after.front()->getTag(), TAG_PageDropCap);
+    EXPECT_EQ(after.front()->yPos, before.front()->yPos);
+    for (size_t i = 1; i <= 6; ++i) {
+      ASSERT_EQ(after[i]->getTag(), TAG_PageLine);
+      const auto& oldStyle = static_cast<const PageLine&>(*before[i]).getBlock()->getBlockStyle();
+      const auto& newStyle = static_cast<const PageLine&>(*after[i]).getBlock()->getBlockStyle();
+      const int delta = i <= 4 ? 0 : (i == 5 ? 3 : 6);
+      EXPECT_EQ(after[i]->yPos - newStyle.ruledTextOffset, before[i]->yPos - oldStyle.ruledTextOffset + delta);
+      if (i <= 3) EXPECT_EQ(newStyle.lineHeight, oldStyle.lineHeight);
+    }
+    ASSERT_EQ(fitted[1]->elements.size(), 6u);
+    EXPECT_EQ(fitted[1]->elements[1]->yPos, baseline[1]->elements[1]->yPos + 1);
+    EXPECT_GT(fitted[1]->fittedLineSpacingTenths, 0);
+    const auto shortPage = parse(true, ruled, 4);
+    ASSERT_FALSE(shortPage.empty());
+    EXPECT_EQ(shortPage.front()->fittedLineSpacingTenths, 0);
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, DropCapDoesNotLockRowsOnContinuationPage) {
+  ASSERT_TRUE(cssParser.processRuleBlockWithStyle("p::first-letter", CssParser::parseInlineStyle("initial-letter:3")));
+  renderer.textAdvancePerChar = 8;
+  parser.viewportWidth = 80;
+  parser.viewportHeight = 50;  // Three 16px rows fit until ruling raises each to 17px.
+  parser.setRuled(true);
+  parser.setAutoFitLineSpacing(true);
+  parser.completePageFn = [](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t, uint32_t) {
+    ASSERT_EQ(page->elements.size(), 3u);
+    EXPECT_EQ(page->elements.front()->getTag(), TAG_PageDropCap);
+  };
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser, "Opening second third", 20);
+  parser.flushPartWordBuffer();
+  parser.makePages();
+  ASSERT_EQ(parser.completedPageCount, 1);
+  ASSERT_TRUE(parser.currentPage);
+  EXPECT_EQ(parser.fixedDropCapElements, 0u);
+}
+
 TEST_F(ChapterHtmlSlimParserTest, AutoFitLineSpacingMovesPublisherMarkersWithTheirContent) {
   Storage.files[filepath] =
       R"(<html xmlns:epub="http://www.idpf.org/2007/ops"><body><p>one</p><p>two</p>)"

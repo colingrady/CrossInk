@@ -799,6 +799,7 @@ bool ChapterHtmlSlimParser::startNewPage(const char* reason) {
     currentPage->elements.reserve(INITIAL_PAGE_ELEMENT_RESERVE);
   }
   currentPageNextY = 0;
+  fixedDropCapElements = 0;
   currentPageParagraphIndex = 0;
   currentPageListItemIndex = 0;
   currentPageVisibleOffsetSet = false;
@@ -1219,11 +1220,15 @@ bool ChapterHtmlSlimParser::layoutText(const bool includeLastLine) {
     style.textIndentDefined = true;
     currentTextBlock->setContinuation(true);
     currentTextBlock->setInitialLetter(cap.text);
+    const int capPage = completedPageCount;
     style.marginLeft += capWidth;
     const bool ok = currentTextBlock->layoutAndExtractLines(renderer, layoutFont, width - capWidth, emitLine,
                                                             includeLastLine, cap.lines);
     style.marginLeft -= capWidth;
     if (!ok) return false;
+    // Keep the cap and all rows wrapped around it at their original positions.
+    // Taller rows can spill onto a continuation page without a cap.
+    if (currentPage && completedPageCount == capPage) fixedDropCapElements = currentPage->elements.size();
     currentPageNextY = static_cast<int16_t>(std::max(int(currentPageNextY), top + cap.lines * lineHeight));
   }
   return currentTextBlock->layoutAndExtractLines(renderer, layoutFont, width, emitLine, includeLastLine);
@@ -1231,15 +1236,15 @@ bool ChapterHtmlSlimParser::layoutText(const bool includeLastLine) {
 
 void ChapterHtmlSlimParser::fitCurrentPageLineSpacing() {
   const auto& elements = currentPage->elements;
-  if (elements.size() < 2) return;
+  if (elements.size() < fixedDropCapElements + 2) return;
 
   const int baseHeight = std::max(1, static_cast<int>(renderer.getLineHeight(fontId) * lineCompression + 0.5f));
   int bottom = 0;
   int gapLimit = baseHeight;
   int baseAdvance = 0;
   int lineCount = 0;
-  for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
-    const auto& element = **it;
+  for (size_t i = elements.size(); i > 0; --i) {
+    const auto& element = *elements[i - 1];
     const auto tag = element.getTag();
     if (tag == TAG_PageImage) {
       const auto& image = static_cast<const PageImage&>(element);
@@ -1250,8 +1255,10 @@ void ChapterHtmlSlimParser::fitCurrentPageLineSpacing() {
       bottom = std::max(bottom, element.yPos + static_cast<const PageHorizontalRule&>(element).getThickness());
       continue;
     }
-    // Table cells, border boxes, and drop caps have their own linked geometry.
+    // Tables and border boxes still require linked positioning across rows.
+    if (tag == TAG_PageDropCap && i <= fixedDropCapElements) continue;
     if (tag != TAG_PageLine) return;
+    if (i <= fixedDropCapElements) continue;
     const bool lastLine = lineCount++ == 0;
     const auto& block = *static_cast<const PageLine&>(element).getBlock();
     const auto& style = block.getBlockStyle();
@@ -1295,7 +1302,9 @@ void ChapterHtmlSlimParser::fitCurrentPageLineSpacing() {
       ++marker;
     }
   };
-  for (auto& element : elements) {
+  for (size_t i = 0; i < elements.size(); ++i) {
+    auto& element = elements[i];
+    if (element->getTag() == TAG_PageDropCap) continue;
     if (element->getTag() == TAG_PageImage) {
       auto& image = static_cast<PageImage&>(*element);
       // Inline images follow their text line, including any ruled-text centering.
@@ -1318,6 +1327,10 @@ void ChapterHtmlSlimParser::fitCurrentPageLineSpacing() {
     const int rowHeight = style.lineHeight ? style.lineHeight : baseHeight;
     previousRowBottom = line.yPos - style.ruledTextOffset + rowHeight;
 
+    if (i < fixedDropCapElements) {
+      moveMarkersBefore(previousRowBottom, 0);
+      continue;
+    }
     const int nextOffset = std::min(++lineIndex, intervals) * gap / intervals;
     const int extraHeight = nextOffset - offset;
     const int centering = ruled ? extraHeight / 2 : 0;
