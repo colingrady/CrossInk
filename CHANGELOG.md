@@ -96,6 +96,7 @@
 - On readers with PSRAM, keep the main text of EPUBs at your chosen size while preserving the relative size of headings and notes. Inky and File Transfer can normalize body text on all devices by default. Readers respect the saved choice in newly optimized books (adapted from [Discussion #1066](https://github.com/uxjulia/CrossInk/discussions/1066) by Colin Grady).
 - Wrap EPUB text around a one-letter opening word such as “A” or “I” without leaving a large gap below the first line.
 - Keep **Prepare Books While Charging** from skipping books when internal memory is fragmented and enough PSRAM is available.
+- Give **Sync on Sleep** more time to retrieve progress from slow servers before indexing books while charging.
 
 ## [v2.1.0] - 2026-12-22
 

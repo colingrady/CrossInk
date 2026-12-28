@@ -3,7 +3,10 @@
 #include <string>
 
 namespace SleepBookSync {
-// Runs once after the reader has closed and the sleep screen has been drawn.
+using Cancel = bool (*)(void*);
+using Connect = bool (*)(Cancel, void*);
+// Before charging preparation, also check for wake or unplug during sync.
 // The caller supplies Wi-Fi setup so progress can be mapped before Wi-Fi uses heap.
-void run(const std::string& path, bool progressSafe, bool (*ensureConnected)());
+void run(const std::string& path, bool progressSafe, Connect ensureConnected, Cancel cancelCharging = nullptr,
+         void* context = nullptr);
 }  // namespace SleepBookSync

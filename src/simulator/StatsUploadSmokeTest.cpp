@@ -108,7 +108,7 @@ void verifyStatsUploadContract() {
       KOREADER_STORE.setSyncClippings(false);
       KOREADER_STORE.setSyncBookmarks(false);
       KOREADER_STORE.setSyncOnSleep(true);
-      SleepBookSync::run("/sleep-time-fixture.epub", false, [] { return true; });
+      SleepBookSync::run("/sleep-time-fixture.epub", false, [](SleepBookSync::Cancel, void*) { return true; });
     }
     for (uint32_t offset = 0; offset < 3; ++offset) {
       DailyReadingStats::Counter counter;

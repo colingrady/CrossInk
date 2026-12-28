@@ -182,7 +182,23 @@ bool insufficientHeap() {
 constexpr size_t MAX_PROGRESS_RESPONSE_BYTES = 16 * 1024;
 constexpr const char* RESPONSE_PATH = "/.crosspoint/progress-sync.tmp";
 
-constexpr uint16_t BACKGROUND_IO_TIMEOUT_MS = 4000;
+// CrossPoint Sync can wait ten seconds for connected readers before
+// returning progress. Allow transport overhead within the sleep deadline.
+constexpr uint16_t BACKGROUND_IO_TIMEOUT_MS = 12000;
+
+#ifndef SIMULATOR
+bool connectForSleep(freeink::SecureHttpClient& http, const freeink::SecureHttpClient::AbortCallback& abort) {
+  // TCP connect itself cannot poll for wake. Keep its original short timeout
+  // and extend only the response wait on the freshly opened connection.
+  http.setTimeout(4000);
+  if (!http.connect(abort)) {
+    KOReaderSyncClient::lastHttpCode = KOReaderSyncClient::lastTransportError = -1;
+    return false;
+  }
+  http.setTimeout(BACKGROUND_IO_TIMEOUT_MS);
+  return true;
+}
+#endif
 
 KOReaderSyncClient::Error readProgressResponse(const std::string& url, JsonDocument& doc, const JsonDocument& filter,
                                                KOReaderSyncClient::ShouldAbort shouldAbort = nullptr,
@@ -247,8 +263,8 @@ KOReaderSyncClient::Error readProgressResponse(const std::string& url, JsonDocum
     applyAuthHeaders(http);
     freeink::SecureHttpClient::AbortCallback abort;
     if (shouldAbort) {
-      http.setTimeout(BACKGROUND_IO_TIMEOUT_MS);
       abort = [shouldAbort, context] { return shouldAbort(context); };
+      if (!connectForSleep(http, abort)) return http.outOfMemory() ? Client::LOW_MEMORY : Client::NETWORK_ERROR;
     }
     const int status = http.GET(store, abort);
     complete = http.responseComplete();
@@ -651,8 +667,9 @@ KOReaderSyncClient::Error putJson(const std::string& url, const std::string& bod
   http.addHeader("Content-Type", "application/json");
   freeink::SecureHttpClient::AbortCallback abort;
   if (shouldAbort) {
-    http.setTimeout(BACKGROUND_IO_TIMEOUT_MS);
     abort = [shouldAbort, context] { return shouldAbort(context); };
+    if (!connectForSleep(http, abort))
+      return http.outOfMemory() ? KOReaderSyncClient::LOW_MEMORY : KOReaderSyncClient::NETWORK_ERROR;
   }
   size_t received = 0;
   const int status = http.sendRequest(

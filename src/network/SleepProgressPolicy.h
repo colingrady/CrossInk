@@ -1,8 +1,28 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 
 namespace SleepProgressPolicy {
+struct Budget {
+  uint32_t started;
+  bool (*cancelCharging)(void*) = nullptr;
+  void* context = nullptr;
+  uint32_t lastPoll = started;
+  bool cancelled = false;
+
+  bool shouldStop(const uint32_t now) {
+    // Include Wi-Fi setup. Only an interruptible charging pass gets extra time.
+    if (cancelled || now - started >= (cancelCharging ? 30000U : 15000U)) return true;
+    // The transport can check cancellation for every byte.
+    if (cancelCharging && now - lastPoll >= 20U) {
+      lastPoll = now;
+      cancelled = cancelCharging(context);
+    }
+    return cancelled;
+  }
+};
+
 enum class Remote { Absent, Present, Unavailable };
 
 // Unattended sync only moves the server forward. Equivalent positions, malformed

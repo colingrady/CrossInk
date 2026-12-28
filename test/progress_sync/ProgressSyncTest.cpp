@@ -217,13 +217,29 @@ TEST_F(ProgressSync, UnattendedGetDistinguishesMissingFromUnknownOrMalformedRemo
   testHttp.replies = {{R"({"percentage":1})"}};
   EXPECT_EQ(Client::getProgress(DOCUMENT, progress, notCancelled), Client::OK);
   EXPECT_EQ(progress.percentage, 1.0f);
-  EXPECT_EQ(testHttp.timeout, 4000U);
+  EXPECT_EQ(testHttp.timeout, 12000U);
+}
+
+TEST_F(ProgressSync, SleepProgressAllowsSlowConnectorRefreshButStillTimesOut) {
+  const auto active = [](void*) { return false; };
+  KOReaderProgress progress{};
+  testHttp.replies = {{R"({"percentage":0.39})", 200, true, 10500},
+                      {"{}", 200, true, 5000},
+                      {R"({"percentage":0.39})", 200, true, 13000}};
+  ASSERT_EQ(Client::getProgress(DOCUMENT, progress, active), Client::OK);
+  EXPECT_EQ(testHttp.connectTimeout, 4000U);
+  EXPECT_FLOAT_EQ(progress.percentage, 0.39f);
+  progress.percentage = 0.4603f;
+  testHttp.connectTimeout = 0;
+  EXPECT_EQ(Client::updateProgress(progress, active), Client::OK);
+  EXPECT_EQ(testHttp.connectTimeout, 4000U);
+  EXPECT_EQ(Client::getProgress(DOCUMENT, progress, active), Client::NETWORK_ERROR);
 }
 
 TEST_F(ProgressSync, UnattendedGetAndPutAbortDuringTransport) {
   KOReaderProgress progress{};
   progress.document = DOCUMENT;
-  const auto abortDuringTransport = [](void* calls) { return ++*static_cast<unsigned*>(calls) >= 3; };
+  const auto abortDuringTransport = [](void* calls) { return ++*static_cast<unsigned*>(calls) >= 4; };
   unsigned calls = 0;
   testHttp.replies = {{std::string(8000, 'x')}};
   EXPECT_EQ(Client::getProgress(DOCUMENT, progress, abortDuringTransport, &calls), Client::NETWORK_ERROR);
@@ -232,7 +248,7 @@ TEST_F(ProgressSync, UnattendedGetAndPutAbortDuringTransport) {
   testHttp.replies = {{std::string(8000, 'x')}};
   calls = 0;
   EXPECT_EQ(Client::updateProgress(progress, abortDuringTransport, &calls), Client::NETWORK_ERROR);
-  EXPECT_EQ(testHttp.timeout, 4000U);
+  EXPECT_EQ(testHttp.timeout, 12000U);
   EXPECT_LT(testHttp.streamedBytes, 128U);
 }
 

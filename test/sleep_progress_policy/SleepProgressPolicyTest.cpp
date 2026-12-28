@@ -28,3 +28,26 @@ TEST(SleepProgressPolicy, RejectsInvalidPercentages) {
     EXPECT_FALSE(mayUpload(0.5f, Remote::Present, bad));
   }
 }
+
+TEST(SleepProgressPolicy, ChargingAllowsSlowProgressComparisonAndUpload) {
+  const uint32_t start = UINT32_MAX - 1000;
+  SleepProgressPolicy::Budget battery{start};
+  SleepProgressPolicy::Budget charging{start, [](void*) { return false; }};
+  EXPECT_FALSE(battery.shouldStop(start + 14999));
+  EXPECT_TRUE(battery.shouldStop(start + 15000));
+  // Wi-Fi join, server connector refresh and transport overhead.
+  EXPECT_FALSE(charging.shouldStop(start + 15500));
+  EXPECT_TRUE(mayUpload(0.4603f, Remote::Present, 0.39f));
+  EXPECT_FALSE(mayUpload(0.4603f, Remote::Unavailable, 0.0f));
+  EXPECT_FALSE(charging.shouldStop(start + 29999));
+  EXPECT_TRUE(charging.shouldStop(start + 30000));
+}
+
+TEST(SleepProgressPolicy, ChargingWakeOrUnplugCancelsRemainingRequests) {
+  bool stop = true;
+  SleepProgressPolicy::Budget charging{100, [](void* ctx) { return *static_cast<bool*>(ctx); }, &stop};
+  EXPECT_FALSE(charging.shouldStop(119));
+  EXPECT_TRUE(charging.shouldStop(120));
+  stop = false;
+  EXPECT_TRUE(charging.shouldStop(140));
+}

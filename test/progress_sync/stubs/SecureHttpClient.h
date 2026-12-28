@@ -13,12 +13,13 @@ struct TestReply {
   std::string body;
   int status = 200;
   bool complete = true;
+  unsigned responseDelayMs = 0;
 };
 inline struct TestHttp {
   std::vector<std::string> urls;
   std::vector<TestReply> replies;
   std::string url;
-  unsigned timeout = 0;
+  unsigned timeout = 0, connectTimeout = 0;
   bool validUrl = true, connected = false, oom = false;
   size_t streamedBytes = 0;
 } testHttp;
@@ -32,6 +33,10 @@ class SecureHttpClient {
   bool outOfMemory() const { return testHttp.oom; }
   void setInsecure() {}
   void setTimeout(unsigned value) { testHttp.timeout = value; }
+  bool connect(const AbortCallback& abort) {
+    testHttp.connectTimeout = testHttp.timeout;
+    return !abort || !abort();
+  }
   bool begin(const std::string& url) {
     testHttp.url = url;
     return testHttp.validUrl;
@@ -43,6 +48,7 @@ class SecureHttpClient {
     testHttp.urls.push_back(testHttp.url);
     const auto& reply = testHttp.replies.at(std::min(i, testHttp.replies.size() - 1));
     if (abort && abort()) return -1;
+    if (testHttp.timeout && reply.responseDelayMs >= testHttp.timeout) return -1;
     testHttp.connected = true;
     status = reply.status;
     complete = reply.complete;

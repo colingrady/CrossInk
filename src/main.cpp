@@ -1387,7 +1387,7 @@ bool canJoinForSleepSync() {
   return true;
 }
 
-bool connectForSleepSync() {
+bool connectForSleepSync(SleepBookSync::Cancel cancel, void* context) {
   if (hasActiveStationWifiConnection()) return true;
   if (!canJoinForSleepSync()) return false;
 
@@ -1408,7 +1408,10 @@ bool connectForSleepSync() {
   WiFi.begin(credential->ssid.c_str(), credential->password.c_str());
   constexpr uint32_t JOIN_TIMEOUT_MS = 10000;
   const uint32_t started = millis();
-  while (!hasActiveStationWifiConnection() && millis() - started < JOIN_TIMEOUT_MS) delay(50);
+  while (!hasActiveStationWifiConnection() && millis() - started < JOIN_TIMEOUT_MS) {
+    if (cancel(context)) return false;
+    delay(50);
+  }
   if (!hasActiveStationWifiConnection()) {
     LOG_INF("SLP", "Sleep sync Wi-Fi join failed");
     return false;
@@ -1416,19 +1419,25 @@ bool connectForSleepSync() {
   return true;
 }
 
-void runSleepSync(const SleepSyncBook& book, [[maybe_unused]] bool preparingBooks = false) {
+void runSleepSync(const SleepSyncBook& book, ChargingBookPreparation* preparation = nullptr) {
   if (book.path.empty()) return;
 #if FREEINK_DEVICE_PICCO
   // Preserve the existing USB-powered sleep behavior: the retained frame is
   // used for charge-status repaints, and should not wait on a network join.
-  if (!preparingBooks && gpio.isUsbConnected()) return;
+  if (!preparation && gpio.isUsbConnected()) return;
 #endif
   LOG_INF("SLP", "Starting Sync on Sleep");
   const bool wasConnected = hasActiveStationWifiConnection();
   // Reuse a successful plugin connection, but do not repeat a failed join or
   // map EPUB progress when we already know there's no eligible connection.
   if (!wasConnected && (book.pluginJoinAttempted || !canJoinForSleepSync())) return;
-  SleepBookSync::run(book.path, book.progressSafe, wasConnected ? hasActiveStationWifiConnection : connectForSleepSync);
+  bool (*cancel)(void*) = [](void* context) {
+    auto& charging = *static_cast<ChargingBookPreparation*>(context);
+    return charging.pollWake() || !charging.pluggedIn();
+  };
+  SleepBookSync::Connect stillConnected = [](SleepBookSync::Cancel, void*) { return hasActiveStationWifiConnection(); };
+  SleepBookSync::run(book.path, book.progressSafe, wasConnected ? stillConnected : connectForSleepSync,
+                     preparation ? cancel : nullptr, preparation);
   if (!wasConnected && WiFi.getMode() == WIFI_STA) {
     // Do not hold a connection we brought up through SD shutdown, including
     // when storage shutdown fails and the application has to remain awake.
@@ -1458,7 +1467,7 @@ static void sleepWithChargingPreparation(SleepRequest request) {
   const bool prepare = deviceSupportsChargePreparation() && !APP_STATE.chargePreparationFolder.empty() &&
                        Storage.ready() && ChargingBookPreparation::hasExternalPower();
   SleepSyncBook* sleepSync = nullptr;
-  void (*beforePreparation)(const SleepSyncBook&) = nullptr;
+  void (*beforePreparation)(const SleepSyncBook&, ChargingBookPreparation&) = nullptr;
 #ifndef SIMULATOR
   if (prepare && cableBoot) gpio.startButtonCapture();
   if (!prepare) gpio.stopButtonCapture();
@@ -1466,7 +1475,9 @@ static void sleepWithChargingPreparation(SleepRequest request) {
   if (!cableBoot && APP_STATE.lastSleepFromReader && KOREADER_STORE.getSyncOnSleep() &&
       KOREADER_STORE.hasCredentials()) {
     sleepSync = &syncBook;
-    beforePreparation = [](const SleepSyncBook& book) { runSleepSync(book, true); };
+    beforePreparation = [](const SleepSyncBook& book, ChargingBookPreparation& preparation) {
+      runSleepSync(book, &preparation);
+    };
   }
 #endif
   ChargingBookPreparation preparation;

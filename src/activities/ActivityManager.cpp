@@ -1329,7 +1329,8 @@ void ActivityManager::goToReaderAndRunMenuAction(std::string path, const uint8_t
 }
 
 bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* requestedPreparation,
-                                SleepSyncBook* syncBook, void (*beforePreparation)(const SleepSyncBook&)) {
+                                SleepSyncBook* syncBook,
+                                void (*beforePreparation)(const SleepSyncBook&, ChargingBookPreparation&)) {
   // A C3 network boot uses a smaller render task stack for the lifetime of the boot.
   auto* preparation = hasReaderRenderStack ? requestedPreparation : nullptr;
   // Picco needs a newly drawn frame as the backdrop for its charging status strip.
@@ -1398,7 +1399,7 @@ bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* r
   if (canPrepare() && syncBook && beforePreparation && !syncBook->path.empty()) {
     syncBook->pluginJoinAttempted = pluginJoinAttempted;
     lock.reset();
-    beforePreparation(*syncBook);
+    beforePreparation(*syncBook, *preparation);
     syncBook->path.clear();  // Already attempted for this sleep.
     lock.emplace();
   }
