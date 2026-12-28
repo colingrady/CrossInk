@@ -3,6 +3,9 @@
 // Keep page boundaries fixed. Fit only small gaps on full pages and spread
 // the pixels between rows, not after the last line.
 namespace txt_line_spacing {
+// Reaching EOF can finish a page with fewer, taller ruled rows. A chunk boundary alone cannot.
+constexpr bool pageComplete(int rows, int limit, bool atEnd) { return rows == limit || atEnd; }
+
 constexpr int gap(int viewport, int contentBottom, int rowHeight, int rows, bool fullPage) {
   const int spare = viewport - contentBottom;
   return fullPage && rows > 1 && spare > 0 && spare < rowHeight ? spare : 0;

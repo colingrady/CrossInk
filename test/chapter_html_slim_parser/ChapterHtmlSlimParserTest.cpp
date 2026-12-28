@@ -13,6 +13,7 @@
 #include <deque>
 #include <iterator>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -4462,6 +4463,75 @@ TEST_F(ChapterHtmlSlimParserTest, AutoFitLineSpacingMovesPublisherMarkersWithThe
     EXPECT_GT(textShift, 0);
     EXPECT_EQ(fitted.front()->publisherPageMarkers.front().yPos,
               original.front()->publisherPageMarkers.front().yPos + textShift);
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, AutoFitMovesTablesAndBoxesWithTheirContents) {
+  const auto parse = [&](bool fit, bool ruled, int height) {
+    std::vector<std::unique_ptr<Page>> pages;
+    ChapterHtmlSlimParser reader(
+        epub, filepath, renderer, 0, 1.3f, false, false, 0, 480, height, false, false, false, 0,
+        [&](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t, uint32_t) { pages.push_back(std::move(page)); },
+        true, "", "", 0, {}, nullptr, &cssParser);
+    reader.setRuled(ruled);
+    reader.setAutoFitLineSpacing(fit);
+    EXPECT_TRUE(reader.parseAndBuildPages());
+    return pages;
+  };
+  for (const bool ruled : {false, true}) {
+    Storage.files[filepath] =
+        "<html><body><p>one</p>"
+        "<div style='border:1px solid'><p>two</p><p>three</p></div>"
+        "<p>four</p><table><tr><td>A</td><td>B</td></tr></table>"
+        "<p style='background-color:silver'>five</p><p>six</p></body></html>";
+    const auto original = parse(false, ruled, 800);
+    ASSERT_EQ(original.size(), 1u);
+    const auto& before = original.front()->elements;
+    ASSERT_EQ(before.size(), 9u);
+    ASSERT_EQ(before.back()->getTag(), TAG_PageLine);
+    const auto& last = static_cast<const PageLine&>(*before.back());
+    const int height = last.yPos - last.getBlock()->getBlockStyle().ruledTextOffset + 21 + 6;
+    const auto fitted = parse(true, ruled, height);
+    ASSERT_EQ(fitted.size(), 1u);
+    const auto& after = fitted.front()->elements;
+    ASSERT_EQ(after.size(), before.size());
+    const int center = ruled ? 1 : 0;
+    const std::array<int, 9> shifts{center, 3, 3, 3, 3 + center, 6, 6, 6, 6};
+    for (size_t i = 0; i < before.size(); ++i) {
+      ASSERT_EQ(after[i]->getTag(), before[i]->getTag());
+      EXPECT_EQ(after[i]->yPos, before[i]->yPos + shifts[i]) << i;
+    }
+    for (const int i : {3, 7}) {
+      ASSERT_EQ(after[i]->getTag(), TAG_PageBorderBox);
+      EXPECT_EQ(static_cast<const PageBorderBox&>(*after[i]).getHeight(),
+                static_cast<const PageBorderBox&>(*before[i]).getHeight());
+    }
+    ASSERT_EQ(after[5]->getTag(), TAG_PageTableFragment);
+    EXPECT_EQ(static_cast<const PageTableFragment&>(*after[5]).getHeight(),
+              static_cast<const PageTableFragment&>(*before[5]).getHeight());
+    const auto shortPage = parse(true, ruled, height + 15);
+    ASSERT_EQ(shortPage.size(), 1u);
+    EXPECT_EQ(shortPage.front()->fittedLineSpacingTenths, 0);
+  }
+}
+
+TEST_F(ChapterHtmlSlimParserTest, AutoFitChecksSmallGapsBeforeForcedAndOverflowBreaks) {
+  ASSERT_TRUE(
+      cssParser.processRuleBlockWithStyle("p.cap::first-letter", CssParser::parseInlineStyle("initial-letter:3")));
+  for (const char* next : {"<p style='page-break-before:always'>next</p>", "<p class='cap'>Opening words</p>",
+                           "<hr style='margin-top:12px'/>", "<table><tr><td>A</td><td>B</td></tr></table>"}) {
+    SCOPED_TRACE(next);
+    Storage.files[filepath] = std::string("<html><body><p>one</p><p>two</p><p>three</p>") + next + "</body></html>";
+    std::vector<std::unique_ptr<Page>> pages;
+    ChapterHtmlSlimParser reader(
+        epub, filepath, renderer, 0, 1.0f, false, false, 0, 480, 53, false, false, false, 0,
+        [&](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t, uint32_t) { pages.push_back(std::move(page)); },
+        true, "", "", 0, {}, nullptr, &cssParser);
+    reader.setAutoFitLineSpacing(true);
+    ASSERT_TRUE(reader.parseAndBuildPages());
+    ASSERT_GE(pages.size(), 2u);
+    ASSERT_EQ(pages.front()->elements.size(), 3u);
+    EXPECT_EQ(pages.front()->elements.back()->yPos, 37);
   }
 }
 

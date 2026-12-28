@@ -397,7 +397,7 @@ class ChapterHtmlSlimParser {
   void markCurrentPageFromCurrentTextBlock();
   void markCurrentPageFromCurrentElement();
   void setCurrentPageVisibleOffset(uint32_t offset, uint32_t referenceOffset = UINT32_MAX);
-  void completeCurrentPage(bool allowAutoFit = false);
+  void completeCurrentPage(bool allowAutoFit = true);
   void fitCurrentPageLineSpacing();
   void makePages(bool completeBlock = true, bool addParagraphSpacing = true);
   int textRowHeight(TextBlock& line, int rowFont) const;

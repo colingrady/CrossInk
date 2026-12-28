@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -132,6 +133,7 @@ class PageBorderBox final : public PageElement {
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset, bool foregroundBlack = true) override;
   bool serialize(Print& file) override;
   PageElementTag getTag() const override { return TAG_PageBorderBox; }
+  uint16_t getHeight() const { return height; }
   static std::unique_ptr<PageBorderBox> deserialize(FsFile& file);
 };
 
@@ -206,7 +208,11 @@ class PageTableFragment final : public PageElement {
   PageElementTag getTag() const override { return TAG_PageTableFragment; }
   static std::unique_ptr<PageTableFragment> deserialize(FsFile& file,
                                                         PageDeserializationBudget::HeapBudget* heapBudget = nullptr);
-  uint16_t getHeight() const;
+  uint16_t getHeight() const {
+    // Include the bottom border.
+    return static_cast<uint16_t>(std::accumulate(
+        rows.begin(), rows.end(), 1, [](int height, const TableFragmentRow& row) { return height + row.height; }));
+  }
 };
 
 class Page {

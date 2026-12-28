@@ -96,6 +96,7 @@ class TextBlock final : public Block {
     this->blockStyle = blockStyle;
     stripBoundsGeneration = 0;
   }
+  void markInsideBox() { blockStyle.insideBox = true; }
   const BlockStyle& getBlockStyle() const { return blockStyle; }
   bool isEmpty() override { return numWords == 0; }
   bool valid() const { return isValid; }

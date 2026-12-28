@@ -158,7 +158,7 @@ size_t TxtReaderActivity::parseAndWrapLines(const uint8_t* buffer, size_t chunkS
   if (pos == 0 && lineCount > 0) {
     pos = 1;
   }
-  if (fullPage) *fullPage = *fullPage || lineCount == linesPerPage;
+  if (fullPage) *fullPage = txt_line_spacing::pageComplete(lineCount, linesPerPage, fileOffset + pos >= fileSize);
   return pos;
 }
 
@@ -966,7 +966,7 @@ bool TxtReaderActivity::loadPageAtOffset(size_t offset, std::vector<PageLine>* o
   if (outLines && autoFitEnabled(autoFitLineSpacingOverride)) {
     const int height = renderer.getScreenHeight() - cachedOrientedMarginTop - cachedOrientedMarginBottom;
     fittedSpacingTenths = fitPageLineSpacing(*outLines, renderer, cachedFontId, height, cachedCharacterSpacing,
-                                             SETTINGS.ruledLines, fullPage && nextOffset < fileSize);
+                                             SETTINGS.ruledLines, fullPage);
   }
   return pos > 0;
 }
@@ -1556,14 +1556,14 @@ bool TxtReaderActivity::drawCurrentPageToBuffer(const std::string& filePath, Gfx
   buffer[chunkSize] = '\0';
 
   bool fullPage = false;
-  const size_t consumed = parseAndWrapLines(buffer, chunkSize, offset, fileSize, linesPerPage, renderer, fontId, vw,
-                                            &pageLines, SETTINGS.characterSpacingLevel(SETTINGS.characterSpacing),
-                                            SETTINGS.ruledLines ? vh : -1, lineHeight, &fullPage);
+  parseAndWrapLines(buffer, chunkSize, offset, fileSize, linesPerPage, renderer, fontId, vw, &pageLines,
+                    SETTINGS.characterSpacingLevel(SETTINGS.characterSpacing), SETTINGS.ruledLines ? vh : -1,
+                    lineHeight, &fullPage);
   free(buffer);
 
   if (autoFitEnabled(loadTxtAutoFitOverride(txt))) {
     fitPageLineSpacing(pageLines, renderer, fontId, vh, SETTINGS.characterSpacingLevel(SETTINGS.characterSpacing),
-                       SETTINGS.ruledLines, fullPage && offset + consumed < fileSize);
+                       SETTINGS.ruledLines, fullPage);
   }
 
   if (pageLines.empty()) return false;

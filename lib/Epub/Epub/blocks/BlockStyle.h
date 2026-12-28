@@ -19,6 +19,7 @@ struct BlockStyle {
   // user's body size; cached lines retain only the resolved size and height.
   uint16_t fontScale = 256;
   uint8_t fontSize = 0;
+  bool insideBox = false;  // Layout only: move these rows with their border or shading.
   uint16_t lineHeight = 0;
   int16_t ruledTextOffset = 0;
 

@@ -579,14 +579,6 @@ bool TableFragmentRow::deserialize(FsFile& file, TableFragmentRow& outRow,
   return true;
 }
 
-uint16_t PageTableFragment::getHeight() const {
-  uint16_t total = 1;  // Bottom border.
-  for (const auto& row : rows) {
-    total = static_cast<uint16_t>(total + row.height);
-  }
-  return total;
-}
-
 void PageTableFragment::render(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
                                const bool foregroundBlack) {
   if (columnCount == 0 || rows.empty() || width < 2) {

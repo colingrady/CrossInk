@@ -438,9 +438,13 @@ TEST(AutoPageTurnDwell, SurvivesMillisWraparound) {
 
 TEST(TxtLineSpacingFit, FitsOnlyFullPagesWithSmallPositiveGap) {
   using txt_line_spacing::gap;
+  using txt_line_spacing::pageComplete;
+  EXPECT_EQ(gap(601, 588, 20, 25, pageComplete(25, 25, true)), 13);
+  EXPECT_EQ(gap(601, 588, 20, 24, pageComplete(24, 25, true)), 13);
+  EXPECT_EQ(gap(601, 560, 20, 23, pageComplete(23, 25, true)), 0);
   EXPECT_EQ(gap(601, 588, 20, 25, true), 13);
-  EXPECT_EQ(gap(601, 588, 20, 25, false), 0);  // EOF or short chunk
-  EXPECT_EQ(gap(601, 561, 20, 25, true), 0);   // at least another row of space
+  EXPECT_EQ(gap(601, 588, 20, 24, pageComplete(24, 25, false)), 0);  // Short chunk
+  EXPECT_EQ(gap(601, 561, 20, 25, true), 0);                         // at least another row of space
   EXPECT_EQ(gap(601, 601, 20, 25, true), 0);
   EXPECT_EQ(gap(601, 605, 20, 25, true), 0);  // ink already reaches the footer
   EXPECT_EQ(gap(601, 588, 20, 1, true), 0);
