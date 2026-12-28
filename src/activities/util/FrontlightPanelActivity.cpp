@@ -22,7 +22,6 @@
 #include "activities/reader/ReaderRefreshScope.h"
 #include "activities/settings/SettingsActivity.h"
 #include "components/DrawerHandle.h"
-#include "components/HeaderDate.h"
 #include "components/ReaderBookSummary.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
@@ -632,42 +631,24 @@ void FrontlightPanelActivity::buildPanelScreen(UiApp::ScreenType& screen) {
 
 void FrontlightPanelActivity::drawHeader() {
   const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
-
-  char date[32] = {};
-  const char* title = context.showReaderDetails ? "" : tr(STR_FRONTLIGHT);
-  int titleFontId = UI_12_FONT_ID;
-  if (context.showReaderDetails) {
-    if (formatHeaderDateText(date, sizeof(date))) title = date;
-    titleFontId = UI_10_FONT_ID;
-  } else if (context.activeReaderBook && !context.bookTitle.empty()) {
-    title = context.bookTitle.c_str();
-    titleFontId = renderer.filenameFontId(UI_10_FONT_ID);
-  } else if (formatHeaderDateText(date, sizeof(date))) {
-    title = date;
-    titleFontId = UI_10_FONT_ID;
-  }
-
-  // Reuse the normal header chrome so the drawer retains its separator, clock,
-  // and battery indicator. The date remains deliberately smaller than a page
-  // title, matching its secondary status role.
-  // The panel is a global overlay even when it was opened from a reader. Its
-  // clock and battery therefore follow the outside-reader visibility settings.
+  // The drawer uses the Display status bar even when opened from a reader.
   GUI.drawHeader(renderer, header, "", nullptr, false);
-  // Keep the title/date in the header's lower lane. The status chrome above
-  // owns the clock and battery, so centering across the whole header crowds it.
   const int headerBottom = header.y + header.height;
-  const int titleY = headerBottom - HEADER_CONTENT_BOTTOM_GAP - renderer.getLineHeight(titleFontId);
   const bool showBookTitle = !context.showReaderDetails && context.activeReaderBook && !context.bookTitle.empty();
   if (showBookTitle) {
+    const int titleFontId = renderer.filenameFontId(UI_10_FONT_ID);
+    const int titleY = headerBottom - HEADER_CONTENT_BOTTOM_GAP - renderer.getLineHeight(titleFontId);
     const auto tokens = uiThemeTokens(uiTarget);
     const Rect homeButton = homeButtonRect();
     const int titleX = header.x + tokens.headerSidePadding;
     const int titleRight = homeButton.x - tokens.spaceSm;
     const int titleWidth = std::max(0, titleRight - titleX);
-    const std::string visibleTitle = renderer.truncatedText(titleFontId, title, titleWidth, EpdFontFamily::BOLD);
+    const std::string visibleTitle =
+        renderer.truncatedText(titleFontId, context.bookTitle.c_str(), titleWidth, EpdFontFamily::BOLD);
     renderer.drawText(titleFontId, titleX, titleY, visibleTitle.c_str(), true, EpdFontFamily::BOLD);
-  } else {
-    UITheme::drawCenteredText(renderer, header, titleFontId, titleY, title, true);
+  } else if (!context.showReaderDetails) {
+    const int titleY = headerBottom - HEADER_CONTENT_BOTTOM_GAP - renderer.getLineHeight(UI_12_FONT_ID);
+    UITheme::drawCenteredText(renderer, header, UI_12_FONT_ID, titleY, tr(STR_FRONTLIGHT), true);
   }
 
   if (context.activeReaderBook) {
