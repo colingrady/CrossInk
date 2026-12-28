@@ -112,6 +112,7 @@
 #include "clippings/ClippingsManager.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
+#include "components/themes/lyra/LyraTheme.h"
 #if CROSSINK_APP_CAP_TOUCH
 #include "components/TouchHeaderBackButton.h"
 #endif
@@ -11119,7 +11120,8 @@ void EpubReaderActivity::renderIdle() {
   }
 #endif
   if (work == IdleChapterWork::PrepareHomeCover) {
-    const int height = UITheme::getInstance().getMetrics().homeCoverHeight;
+    const int height = LyraTheme::usesResponsiveHome() ? LyraTheme::portraitCoverHeight(renderer)
+                                                       : UITheme::getInstance().getMetrics().homeCoverHeight;
     if (height <= 0 || readerInputWakePending() || mappedInput.hasPendingActivity() ||
         Storage.exists(epub->getThumbBmpPath(0, height).c_str()) ||
         !MemoryBudget::hasHeapForOptionalEpubRebuild("ERS", "Home thumbnail", currentSpineIndex))

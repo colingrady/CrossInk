@@ -583,10 +583,10 @@ def run_smoke(args: argparse.Namespace) -> int:
             env["CROSSINK_SIMULATOR_SMOKE_FILENAME_FONT_ERROR"] = args.filename_font_error_family
         if args.filename_font_captures:
             env["CROSSINK_SIMULATOR_SMOKE_STATUS_BAR_CAPTURES"] = str(Path(args.filename_font_captures).resolve())
-        if args.screen_calibration or args.theme_calibration:
+        if args.screen_calibration or args.theme_calibration or args.responsive_home:
             env["CROSSINK_SIMULATOR_SMOKE_CALIBRATION"] = "1"
             env["CROSSINK_CALIBRATION_PATH"] = str(temp_root / "device-calibration.nvs")
-        if args.theme_calibration:
+        if args.theme_calibration or args.responsive_home:
             # Add a real cover to the disposable book so this mode exercises
             # thumbnail generation as well as the injected pixel-pattern artwork.
             target = temp_root / "fs_" / simulator_book_path.lstrip("/")
@@ -610,7 +610,7 @@ def run_smoke(args: argparse.Namespace) -> int:
                         data = text.encode("utf-8")
                         archive.writestr(str(Path(info.filename).parent / "dashboard-cover.png"), png)
                     archive.writestr(info, data)
-            env["CROSSINK_SIMULATOR_SMOKE_THEME_CALIBRATION"] = "1"
+            env["CROSSINK_SIMULATOR_SMOKE_RESPONSIVE_HOME" if args.responsive_home else "CROSSINK_SIMULATOR_SMOKE_THEME_CALIBRATION"] = "1"
         if args.status_bar_lifecycle:
             env["CROSSINK_SIMULATOR_SMOKE_STATUS_BAR_LIFECYCLE"] = "1"
         if args.chapter_percentage:
@@ -1064,6 +1064,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--centered-status-bar", action="store_true", help="Check Center Status Bar and Separator rows, popups and persistence")
     parser.add_argument("--battery-icon", action="store_true", help="Check battery fill at standard and device-scaled sizes")
     parser.add_argument("--status-bar-feature", action="store_true", help="Check status bar visibility, independent sizes, disk reload and rendered theme/orientation matrix")
+    parser.add_argument("--responsive-home", action="store_true", help="Check Metalio Lyra, Lyra Extended and Cover Grid artwork and touch targets")
     parser.add_argument("--theme-calibration", action="store_true", help="Check Minimal/Dashboard home and sleep artwork against calibrated bounds")
     parser.add_argument("--screen-calibration", action="store_true", help="Check screen calibration button/touch editing, save, cancel, reset and rotations")
     parser.add_argument("--receive-folder", action="store_true", help="Check receive folder selection, navigation and cancellation")
@@ -1140,6 +1141,8 @@ def parse_args() -> argparse.Namespace:
     if args.relayout_publisher and (not args.relayout_window or args.relayout_styled != "preview" or
                                     args.env != "x4-pro-simulator" or Path(args.book) != DEFAULT_BOOK):
         parser.error("--relayout-publisher requires the X4 Pro simulator's generated styled preview fixture")
+    if args.responsive_home and args.env != "metalio-eink4-plus-simulator":
+        parser.error("--responsive-home requires --env metalio-eink4-plus-simulator")
     if args.truncate_recents and not args.recent_books:
         parser.error("--truncate-recents requires --recent-books")
     if args.next_chapter_prefetch and args.book == str(DEFAULT_BOOK):

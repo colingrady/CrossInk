@@ -53,6 +53,7 @@
 #include <ArduinoJson.h>
 #include <Bitmap.h>
 #include <Epub/hyphenation/Hyphenator.h>
+#include <ImageToneProfile.h>
 #include <SupportInfo.h>
 
 #include <memory>
@@ -146,6 +147,7 @@
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "components/themes/dashboard/DashboardTheme.h"
+#include "components/themes/lyra/LyraTheme.h"
 #include "components/themes/minimal/CalibratedThemeLayout.h"
 #include "components/themes/minimal/MinimalTheme.h"
 #include "simulator/SimulatorHomeKeyInput.h"
@@ -3466,6 +3468,87 @@ struct ScreenCalibrationSmokeTest {
     return valid;
   }
 
+  static bool responsiveHome(RenderLock& lock, const StatusBarFeatureSmokeTest::Capture& capture) {
+    RecentBook book;
+    book.path = std::getenv("CROSSINK_SIMULATOR_SMOKE_BOOK");
+    Epub epub(book.path, "/.crosspoint");
+    book.coverBmpPath = epub.getThumbBmpPath();
+    book.title = "A Long Journey Through the Mountains and Across the Sea";
+    book.author = "Alexandra Stevenson";
+    for (const auto theme :
+         {CrossPointSettings::LYRA, CrossPointSettings::LYRA_3_COVERS, CrossPointSettings::COVER_GRID}) {
+      SETTINGS.uiTheme = theme;
+      UITheme::getInstance().reload();
+      const auto& metrics = UITheme::getInstance().getMetrics();
+      int portraitHeight = 0;
+      for (const auto orientation : {GfxRenderer::Portrait, GfxRenderer::LandscapeClockwise}) {
+        renderer.setOrientation(orientation);
+        renderer.setViewableInsets(ScreenInsets{{{32, 0, 32, 32}}});
+        HomeActivity home(renderer, mappedInputManager);
+        home.hasPlugins = home.hasReadingStats = home.hasBookmarks = true;
+        home.currentBookProgressPercent = 42;
+        home.currentBookStats.sessionCount = 3;
+        home.currentBookStats.totalReadingSeconds = 4500;
+        if (theme == CrossPointSettings::COVER_GRID) {
+          home.recentBooks.assign(CoverGridHomeUi::MAX_BOOKS, book);
+          home.coverGridUi = std::make_unique<CoverGridHomeUi>(renderer);
+          home.coverGridUi->begin(home.recentBooks, true, true, 42);
+        } else {
+          home.recentBooks.assign(metrics.homeRecentBooksCount, book);
+        }
+        // The first frame requests missing artwork, the second displays it.
+        home.render(std::move(lock));
+        auto& targets = TouchRegistry::getInstance();
+        targets.setEnabled(true);
+        targets.beginFrame();
+        home.render(std::move(lock));
+        targets.publish();
+        home.freeCoverBuffer();
+        unsigned covers = 0, actions = 0;
+        for (int y = 0; y < renderer.getScreenHeight(); y += 8) {
+          for (int x = 0; x < renderer.getScreenWidth(); x += 8) {
+            int id = -1;
+            const bool cover = targets.hitTest(x, y, TouchRegistry::Cover, id);
+            if (cover) covers |= 1u << id;
+            if (targets.hitTest(x, y, TouchRegistry::Item, id)) {
+              if (cover) return false;
+              actions |= 1u << id;
+            }
+          }
+        }
+        constexpr unsigned allSevenActions = (1u << 7) - 1;
+        if (covers != (1u << home.recentBooks.size()) - 1 || (!home.coverGridUi && actions != allSevenActions)) {
+          LOG_ERR("SMOKE", "Home theme %d missing targets, covers=%x actions=%x", theme, covers, actions);
+          return false;
+        }
+        capture("responsive-home-" + std::to_string(theme) +
+                (orientation == GfxRenderer::Portrait ? "-portrait" : "-landscape"));
+        if (home.coverGridUi) {
+          for (size_t i = 0; i < home.recentBooks.size(); ++i) {
+            const int width = home.coverGridUi->thumbWidthFor(i);
+            const int height = home.coverGridUi->thumbHeightFor(i);
+            if (!thumbnailFits(coverGridThumbnailPath(epub.getThumbBmpPath(width, height)), Rect{0, 0, width, height}))
+              return false;
+          }
+        } else {
+          const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+          const int top = metrics.homeTopPadding + UITheme::getHeaderRect(renderer, 0).y - metrics.topPadding;
+          const auto layout = LyraTheme::homeLayout(renderer, safe.width, safe.y + safe.height - top);
+          if (orientation == GfxRenderer::Portrait) {
+            portraitHeight = layout.coverHeight;
+            if (portraitHeight <= metrics.homeCoverHeight) return false;
+          }
+          if (LyraTheme::portraitCoverHeight(renderer) != portraitHeight || renderer.getOrientation() != orientation)
+            return false;
+          if (!thumbnailFits(epub.getThumbBmpPath(0, layout.coverHeight),
+                             Rect{0, 0, (layout.coverHeight * 2 + 1) / 3, layout.coverHeight}))
+            return false;
+        }
+      }
+    }
+    return true;
+  }
+
   static bool themeCoverGeneration(const StatusBarFeatureSmokeTest::Capture& capture) {
     RecentBook book;
     book.path = std::getenv("CROSSINK_SIMULATOR_SMOKE_BOOK");
@@ -5829,6 +5912,10 @@ class SimulatorSmokeTest {
       const bool multipleCovers = theme == CrossPointSettings::LYRA_3_COVERS ||
                                   theme == CrossPointSettings::LYRA_CAROUSEL || theme == CrossPointSettings::COVER_GRID;
       const auto [x, y] = homeCoverTouchPoint(multipleCovers ? 1 : 0);
+      {
+        RenderLock lock;
+        captureStatusBarScreen(("home-layout-" + std::to_string(theme)).c_str());
+      }
       uint64_t coverGridBefore = 0;
       if (theme == CrossPointSettings::COVER_GRID) {
         RenderLock lock;
@@ -11803,6 +11890,14 @@ class SimulatorSmokeTest {
   }
 
   void tickCalibration() {
+    if (std::getenv("CROSSINK_SIMULATOR_SMOKE_RESPONSIVE_HOME")) {
+      RenderLock lock;
+      if (!ScreenCalibrationSmokeTest::responsiveHome(
+              lock, [this](const std::string& name) { captureStatusBarScreen(name.c_str()); }))
+        fail("Responsive Home thumbnail mismatch");
+      LOG_INF("SMOKE", "Simulator smoke test passed: Metalio responsive Home");
+      std::_Exit(0);
+    }
     if (std::getenv("CROSSINK_SIMULATOR_SMOKE_THEME_CALIBRATION")) {
       if (!ScreenCalibrationSmokeTest::dashboardChapterOnEntry()) fail("Dashboard chapter-on-entry regression");
       RenderLock lock;

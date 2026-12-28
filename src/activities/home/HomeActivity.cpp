@@ -2361,6 +2361,12 @@ void HomeActivity::render(RenderLock&&) {
   auto menuItems = buildSelectableHomeMenuItems(hasPlugins, hasReadingStats, hasBookmarks, hasClippings,
                                                 metrics.homeContinueReadingInMenu && !recentBooks.empty());
   int homeCoverTileHeight = metrics.homeCoverTileHeight;
+  int homeCoverHeight = metrics.homeCoverHeight;
+  if (LyraTheme::usesResponsiveHome()) {
+    const auto layout = LyraTheme::homeLayout(renderer, safe.width, safe.y + safe.height - homeTop);
+    homeCoverHeight = layout.coverHeight;
+    homeCoverTileHeight = layout.tileHeight;
+  }
   if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::CLASSIC) {
     // Keep the four always-present actions clear of the button-hint strip on
     // shorter displays; any optional actions paginate below them.
@@ -2420,7 +2426,7 @@ void HomeActivity::render(RenderLock&&) {
   // repainting the identical first frame cost a full panel refresh.
   if (!recentsLoaded && !recentsLoading) {
     recentsLoading = true;
-    loadRecentCovers(metrics.homeCoverHeight);
+    loadRecentCovers(homeCoverHeight);
   }
 
   if (carouselWarmupPending && !carouselFramesReady) {

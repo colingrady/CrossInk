@@ -93,6 +93,14 @@ constexpr ThemeMetrics values = scaleDeviceUiMetrics(rawDef);
 
 class LyraTheme : public BaseTheme {
  public:
+  struct HomeLayout {
+    int coverHeight;
+    int tileHeight;
+  };
+  static bool usesResponsiveHome();
+  static int portraitCoverHeight(const GfxRenderer& renderer);
+  static HomeLayout homeLayout(const GfxRenderer& renderer, int width, int height);
+
   // Component drawing methods
   void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label,
                      const char* rightLabel = nullptr) const override;
@@ -124,6 +132,10 @@ class LyraTheme : public BaseTheme {
   bool showsFileIcons() const override { return true; }
 
  protected:
+  static constexpr int coverPadding = device_ui::pixels(8);
+  static constexpr int titleInsetY = device_ui::pixels(5);
+  static int captionHeight(const GfxRenderer& renderer);
+
   void drawListWithMetrics(const GfxRenderer& renderer, Rect rect, int itemCount, int selectedIndex,
                            const std::function<std::string(int index)>& rowTitle,
                            const std::function<std::string(int index)>& rowSubtitle,

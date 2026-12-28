@@ -132,13 +132,21 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
   const fui::Rect body = screen.body();
   const int rowGap = std::max<int>(device_ui::pixels(4), body.width / 100);
   grid.gap = grid.rowGap = rowGap;
-  const int coverRowHeight = std::max(1, (body.height - theme.spaceSm - rowGap) / 3);
+  // Use one shelf when all six covers can fit at half the available height.
+  constexpr int shelfBooks = MAX_BOOKS - 1;
+  const int singleRowHeight = (body.height - theme.spaceSm) / 2;
+  const int singleCellWidth = (singleRowHeight - 2 * COVER_CELL_INSET) * 2 / 3 + 2 * COVER_CELL_INSET;
+  const bool wide = device_ui::scaled && shelfBooks * singleCellWidth + (shelfBooks - 1) * rowGap <= body.width;
+  grid.columns = wide ? shelfBooks : GRID_COLUMNS;
+  const int rows = wide ? 1 : GRID_ROWS;
+  const int rowGaps = (rows - 1) * rowGap;
+  const int coverRowHeight = std::max(1, (body.height - theme.spaceSm - rowGaps) / (rows + 1));
   const int16_t featuredHeight = std::min<int>(
       body.height,
       std::max<int>(coverRowHeight, screen.target().lineHeight(theme.bodyText.font) * (landscape ? 1 : 2) +
                                         screen.target().lineHeight(theme.smallText.font) * 2 + device_ui::pixels(32)));
   const auto featuredRect = screen.takeTop(featuredHeight, theme.spaceSm);
-  const int gridRowHeight = std::max(1, (screen.body().height - rowGap) / GRID_ROWS);
+  const int gridRowHeight = std::max(1, (screen.body().height - rowGaps) / rows);
   drawCurrent(screen, featuredRect, std::min(coverRowHeight, gridRowHeight));
   drawGrid(screen);
   tabRect.x = gridBounds.x + grid.cellInset.left;
@@ -160,12 +168,13 @@ void CoverGridHomeUi::drawEmpty(UiScreen& screen) {
   title.align = fui::TextAlign::Center;
   auto message = theme.bodyText;
   message.align = fui::TextAlign::Center;
-  constexpr int16_t ICON_SIZE = 32;
+  const auto& icon = uiLucideIcon(icon_book_32);
+  const int16_t ICON_SIZE = icon.w;
   const int16_t titleHeight = screen.target().lineHeight(title.font);
   const int16_t messageHeight = screen.target().lineHeight(message.font);
   const int16_t contentHeight = ICON_SIZE + theme.spaceLg + titleHeight + theme.spaceSm + messageHeight;
   int16_t y = body.y + std::max(0, (body.height - contentHeight) / 2);
-  drawLucideIcon(renderer, icon_book_32, body.x + (body.width - ICON_SIZE) / 2, y);
+  drawLucideIcon(renderer, icon, body.x + (body.width - ICON_SIZE) / 2, y);
   y += ICON_SIZE + theme.spaceLg;
   screen.target().text(fui::Rect{body.x, y, body.width, titleHeight}, tr(STR_NO_OPEN_BOOK), title);
   y += titleHeight + theme.spaceSm;
@@ -194,11 +203,13 @@ void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int co
   card.titleText.maxLines = renderer.getScreenWidth() > renderer.getScreenHeight() ? 1 : 2;
   card.authorText = theme.smallText;
   card.progressText = theme.smallText;
-  card.progressHeight = 6;
-  card.padding = fui::Insets{6, 6, 6, 6};
+  card.progressHeight = device_ui::pixels(6);
+  card.padding = fui::Insets{COVER_CELL_INSET, COVER_CELL_INSET, COVER_CELL_INSET, COVER_CELL_INSET};
   card.gap = theme.spaceLg + theme.spaceSm;
-  const int maxCoverWidth = rect.width / GRID_COLUMNS - 2 * COVER_CELL_INSET;
-  card.coverSize.height = std::max(1, std::min(std::min<int>(rect.height, coverRowHeight) - 12, maxCoverWidth * 3 / 2));
+  const int columnGaps = device_ui::scaled ? (grid.columns - 1) * grid.gap : 0;
+  const int maxCoverWidth = (rect.width - columnGaps) / grid.columns - 2 * COVER_CELL_INSET;
+  card.coverSize.height =
+      std::max(1, std::min(std::min<int>(rect.height, coverRowHeight) - 2 * COVER_CELL_INSET, maxCoverWidth * 3 / 2));
   card.coverSize.width = std::max(1, card.coverSize.height * 2 / 3);
   gridBounds = layoutGrid(screen.body());
   rect.x = gridBounds.x;
@@ -214,31 +225,32 @@ void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int co
 
   if (selected == 0 && !BoardConfig::hasTouch()) {
     const int16_t barHeight = card.coverSize.height;
-    screen.target().fill(fui::Rect{static_cast<int16_t>(rect.x - 9),
-                                   static_cast<int16_t>(rect.y + (rect.height - barHeight) / 2), 3, barHeight},
-                         fui::Paint::dither(fui::Color::LightGray));
+    screen.target().fill(
+        fui::Rect{static_cast<int16_t>(rect.x - device_ui::pixels(9)),
+                  static_cast<int16_t>(rect.y + (rect.height - barHeight) / 2), device_ui::pixels(3), barHeight},
+        fui::Paint::dither(fui::Color::LightGray));
   }
 }
 
 fui::Rect CoverGridHomeUi::layoutGrid(fui::Rect rect) {
   grid.cellInset = fui::Insets{COVER_CELL_INSET, COVER_CELL_INSET, COVER_CELL_INSET, COVER_CELL_INSET};
   grid.coverSize = card.coverSize;
-  grid.rowHeight = grid.coverSize.height + 12;
-  rect.height = GRID_ROWS * grid.rowHeight + (GRID_ROWS - 1) * grid.rowGap;
+  grid.rowHeight = grid.coverSize.height + 2 * COVER_CELL_INSET;
+  const int rows = (MAX_BOOKS - 1) / grid.columns;
+  rect.height = rows * grid.rowHeight + (rows - 1) * grid.rowGap;
   return rect;
 }
 
 void CoverGridHomeUi::drawGrid(UiScreen& screen) {
   const auto rect = gridBounds;
   grid.count = books->size() > 1 ? books->size() - 1 : 0;
-  grid.columns = GRID_COLUMNS;
   grid.columnLayout = fui::CoverGridColumnLayout::SpaceBetween;
   grid.action = SELECT;
   grid.inputMask = fui::InputTouch;
   grid.selectedIndex = selected > 0 && selected < static_cast<int>(books->size()) ? selected - 1 : -1;
   grid.selectionIndicator = fui::CoverGridSelectionIndicator::CoverFrame;
-  grid.selectedCoverFrameGap = 6;
-  grid.selectedCoverFrameWidth = 8;
+  grid.selectedCoverFrameGap = COVER_CELL_INSET;
+  grid.selectedCoverFrameWidth = device_ui::pixels(8);
   grid.cellStyles = card.styles;
   grid.labelHeight = 0;
   grid.labelGap = 0;
@@ -269,18 +281,20 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
   tabs.layout = fui::TabBarLayout::SpaceBetween;
   tabs.action = SELECT;
   tabs.inputMask = fui::InputTouch;
-  tabs.iconSize = 32;
+  tabs.iconSize = device_ui::pixels(32);
   tabs.iconPainterUserData = this;
   tabs.iconPainter = [](fui::DrawTarget&, fui::Rect iconRect, const fui::TabItem& tab, uint8_t, void* user) {
     const auto& self = *static_cast<CoverGridHomeUi*>(user);
     const int index = tab.value - static_cast<int>(self.books->size());
     const int icon = !self.hasPlugins && index >= 2 ? index + 1 : index;
-    drawLucideIcon(self.renderer, *ICONS[icon], iconRect.x, iconRect.y);
+    const auto& bitmap = uiLucideIcon(*ICONS[icon], iconRect.width);
+    drawLucideIcon(self.renderer, bitmap, iconRect.x + (iconRect.width - bitmap.w) / 2,
+                   iconRect.y + (iconRect.height - bitmap.h) / 2);
     return true;
   };
   tabs.tabStyles.normal.background = fui::Paint::solid(fui::Color::White);
   tabs.tabStyles.selected.background = fui::Paint::solid(fui::Color::White);
-  tabs.selectedUnderline = 2;
+  tabs.selectedUnderline = device_ui::pixels(2);
   tabs.distributedSlotWidth = 0;
   fui::tabBar(screen.frame(), rect, tabs);
 }
@@ -289,11 +303,11 @@ bool CoverGridHomeUi::paintFramedCover(fui::DrawTarget& target, fui::Rect rect, 
   noteThumbSize(index, rect.width, rect.height);
   TouchRegistry::getInstance().add(Rect{rect.x, rect.y, rect.width, rect.height}, static_cast<int>(index),
                                    TouchRegistry::Cover);
-  constexpr int16_t SHADOW_OFFSET = 2;
+  constexpr int16_t SHADOW_OFFSET = device_ui::pixels(2);
   const auto ink = fui::Paint::solid(fui::Color::Black);
   target.fill(fui::Rect{rect.right(), static_cast<int16_t>(rect.y + SHADOW_OFFSET), SHADOW_OFFSET, rect.height}, ink);
   target.fill(fui::Rect{static_cast<int16_t>(rect.x + SHADOW_OFFSET), rect.bottom(), rect.width, SHADOW_OFFSET}, ink);
   const bool drawn = index < coverPaths.size() && coverCache.paint(rect, index, coverPaths[index]);
-  target.stroke(rect, ink, 1, 0);
+  target.stroke(rect, ink, device_ui::pixels(1), 0);
   return drawn;
 }
