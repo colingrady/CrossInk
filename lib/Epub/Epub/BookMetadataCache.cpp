@@ -1065,6 +1065,51 @@ BookMetadataCache::TocEntry BookMetadataCache::getTocEntry(const int index) {
   return entry;
 }
 
+// TOC entries are contiguous on disk. Reuse the loaded book handle because
+// SdFat cannot open the same path for reading twice. The buffer skips string
+// payloads without allocating them; the ordinary per-row reader still checks
+// the lookup table and exact destination before presenting or jumping.
+bool BookMetadataCache::readTocLevels(uint8_t* levels, const size_t count) {
+  if (!loaded || !levels || count == 0 || count != tocCount) return false;
+
+  size_t first = 0;
+  size_t firstEnd = 0;
+  size_t last = 0;
+  size_t end = 0;
+  bool ioFailure = false;
+  if (!readEntryBounds(false, 0, first, firstEnd, ioFailure) ||
+      !readEntryBounds(false, static_cast<int>(count - 1), last, end, ioFailure) || !bookFile.seek(first)) {
+    LOG_ERR("BMC", "Could not read TOC level bounds");
+    return false;
+  }
+  serialization::BufferedFileReader reader(bookFile, 256);
+  for (size_t i = 0; i < count; ++i) {
+    if (i == count - 1 && reader.position() != last) {
+      LOG_ERR("BMC", "TOC level scan disagrees with last entry");
+      return false;
+    }
+    for (int field = 0; field < 3; ++field) {
+      uint32_t length = 0;
+      if (!readPodChecked(reader, length, end) || length > MAX_BUILD_ENTRY_STRING_BYTES ||
+          length > end - reader.position() || !reader.seek(reader.position() + length)) {
+        LOG_ERR("BMC", "Could not skip TOC field");
+        return false;
+      }
+    }
+    int16_t spineIndex = -1;
+    if (!readPodChecked(reader, levels[i], end) || !readPodChecked(reader, spineIndex, end) ||
+        (i == 0 && reader.position() != firstEnd)) {
+      LOG_ERR("BMC", "Could not read TOC level");
+      return false;
+    }
+  }
+  if (reader.position() != end) {
+    LOG_ERR("BMC", "TOC level scan did not reach end");
+    return false;
+  }
+  return true;
+}
+
 bool BookMetadataCache::readEntryBounds(const bool spineEntry, const int index, size_t& start, size_t& end,
                                         bool& ioFailure) {
   const size_t fileSize = bookFile.size();

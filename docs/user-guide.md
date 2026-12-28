@@ -798,6 +798,11 @@ In EPUB books, open the Reader Menu's **More** tab and select **Select Chapter**
 2. Press **Confirm** to jump to that chapter.
 3. _Alternatively, press **Back** to cancel and return to your current page._
 
+If the EPUB has a nested table of contents, branches initially stay collapsed except the path to your current chapter.
+On touchscreens, tap the arrow beside a chapter to expand or collapse its subchapters independently; tap a chapter title
+to jump there. On button devices, hold **Confirm** on a chapter with an arrow to expand or collapse it, or press briefly
+to jump to it. Flat chapter lists work as before.
+
 ---
 
 ### 5.2 Bookmarks

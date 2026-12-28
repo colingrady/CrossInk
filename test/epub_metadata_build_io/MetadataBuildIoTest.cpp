@@ -37,7 +37,7 @@ struct FakeFile {
   int read(void* destination, size_t length) {
     if (!active || cursor > bytes.size()) return -1;
     if (cursor == failAt) {
-      const size_t shortLength = length == 0 ? 0 : length - 1;
+      const size_t shortLength = std::min(length == 0 ? 0 : length - 1, bytes.size() - cursor);
       std::memcpy(destination, bytes.data() + cursor, shortLength);
       cursor += shortLength;
       return static_cast<int>(shortLength);
@@ -47,6 +47,7 @@ struct FakeFile {
     cursor += actual;
     return static_cast<int>(actual);
   }
+  size_t write(const void*, size_t) { return 0; }
   bool close() {
     active = false;
     return true;
@@ -107,15 +108,14 @@ class BookMetadataCache {
   SpineEntry getSpineEntry(int index);
   size_t getSpineCumulativeSize(int index);
   TocEntry getTocEntry(int index);
+  bool readTocLevels(uint8_t*, size_t);
   bool readEntryBounds(bool spineEntry, int index, size_t& start, size_t& end, bool& ioFailure);
   void invalidateReadCache(bool discardCache);
 };
 
 constexpr uint16_t MAX_CACHED_CUMULATIVE_SIZES = 1024;
-template <typename T>
-auto makeUniqueNoThrow(size_t count) {
-  return std::make_unique<T>(count);
-}
+using HalFile = FakeFile;
+#include <BufferedFile.h>
 
 #include "CheckedMetadataReads.inc"
 
@@ -336,6 +336,44 @@ int main() {
   assert(legacyEntry.title == cleanTitle && legacyEntry.href == "chapter.xhtml" && legacyEntry.anchor == "start");
   assert(legacyEntry.level == 1 && legacyEntry.spineIndex == 0);
   assert(legacy.getSpineCumulativeSize(0) == 4096);
+
+  BookMetadataCache outline;
+  makeValidCache(outline, std::string(900, 'A'));
+  uint8_t level = 0;
+  const auto original = outline.bookFile.bytes;
+  assert(outline.readTocLevels(&level, 1) && level == 1);
+  assert(outline.loaded && outline.bookFile.bytes == original && Storage.removals == 0);
+  assert(outline.getTocEntry(0).title == std::string(900, 'A'));
+  assert(!outline.readTocLevels(&level, 0));
+  assert(!outline.readTocLevels(nullptr, 1));
+  assert(!outline.readTocLevels(&level, 2));
+  outline.bookFile.bytes.pop_back();
+  assert(!outline.readTocLevels(&level, 1) && outline.loaded && Storage.removals == 0);
+
+  BookMetadataCache many;
+  many.tocCount = 500;
+  auto& manyFile = many.bookFile;
+  manyFile.bytes.resize(many.lutOffset + (many.spineCount + many.tocCount) * sizeof(uint32_t));
+  writeAt(manyFile, many.lutOffset, manyFile.bytes.size());
+  appendString(manyFile, "chapter.xhtml");
+  append(manyFile, uint32_t{4096});
+  append(manyFile, int16_t{0});
+  std::vector<uint8_t> expected;
+  for (int i = 0; i < many.tocCount; ++i) {
+    writeAt(manyFile, many.lutOffset + (many.spineCount + i) * sizeof(uint32_t), manyFile.bytes.size());
+    appendString(manyFile, std::string((i * 13) % 600, 'T'));
+    appendString(manyFile, "chapter.xhtml");
+    appendString(manyFile, "anchor");
+    const auto depth = static_cast<uint8_t>((i % 3) + 1);
+    expected.push_back(depth);
+    append(manyFile, depth);
+    append(manyFile, int16_t{0});
+  }
+  std::vector<uint8_t> actual(expected.size());
+  assert(many.readTocLevels(actual.data(), actual.size()) && actual == expected);
+  assert(many.getTocEntry(250).level == expected[250]);
+  manyFile.failSeek = true;
+  assert(!many.readTocLevels(actual.data(), actual.size()) && many.loaded);
 
   BookMetadataCache truncated;
   makeValidCache(truncated);

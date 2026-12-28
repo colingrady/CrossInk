@@ -15,12 +15,14 @@ with tempfile.TemporaryDirectory(prefix='crossink-metadata-build-io-') as tmp:
     accessors = source.index('void BookMetadataCache::cacheSpineCumulativeSizes(')
     lookup = source.index('int16_t BookMetadataCache::findShortSpine(')
     lookup_end = source.index('void BookMetadataCache::createTocEntry(', lookup)
+    (build / 'HalStorage.h').write_text('#pragma once\n')
     (build / 'CheckedMetadataReads.inc').write_text(source[start:end] + source[lookup:lookup_end] + source[accessors:])
     executable = build / 'test'
     compiler = shlex.split(os.environ.get('CXX', 'c++'))
     sanitizers = ['-fsanitize=address,undefined'] if os.environ.get('CROSSINK_TEST_SANITIZERS') == '1' else []
     subprocess.run([*compiler, '-std=c++20', '-Wall', '-Wextra', *sanitizers,
                     '-I' + str(build), '-I' + str(ROOT / 'lib/Utf8'),
+                    '-I' + str(ROOT / 'lib/Serialization'), '-I' + str(ROOT / 'lib/Memory'),
                     str(ROOT / 'lib/Utf8/Utf8.cpp'), str(ROOT / 'test/epub_metadata_build_io/MetadataBuildIoTest.cpp'),
                     '-o', str(executable)], check=True)
     subprocess.run([str(executable)], check=True)

@@ -40,6 +40,7 @@
 #include "Epub/parsers/ChapterHtmlSlimParser.h"
 #include "Epub/parsers/ContainerParser.h"
 #include "Epub/parsers/ContentOpfParser.h"
+#include "Epub/parsers/TocManifestProbe.h"
 #include "Epub/parsers/TocNavParser.h"
 #include "Epub/parsers/TocNcxParser.h"
 #include "OpenProtectedBook.h"
@@ -3185,6 +3186,66 @@ BookMetadataCache::TocEntry Epub::getTocItem(const int tocIndex) const {
   }
 
   return bookMetadataCache->getTocEntry(tocIndex);
+}
+
+bool Epub::readTocLevels(uint8_t* levels, const size_t count) const {
+  if (!bookMetadataCache || !bookMetadataCache->isLoaded() || !bookMetadataCache->readTocLevels(levels, count))
+    return false;
+  // Flat tables need no source scan. EPUB 3's unlinked <span> headings aren't
+  // cached as rows; the raw depth alone cannot distinguish a missing parent
+  // from the preceding sibling. Resolve only nested tables on menu entry,
+  // and never silently assign descendants to the wrong linked chapter.
+  bool nested = false;
+  for (size_t i = 1; i < count; ++i) {
+    if (levels[i] > levels[i - 1]) {
+      nested = true;
+      break;
+    }
+  }
+  if (!nested) return true;
+  std::string navPath = tocNavItem;
+  bool ncxFound = !tocNcxItem.empty();
+  if (navPath.empty() && !ncxFound) {
+    // On warm open, stop at the relevant manifest entry (or its end). Do
+    // not allocate the full OPF index, write .items.bin, or scan the cover.
+    std::string opfPath;
+    TocManifestProbe probe;
+    if (!findContentOpfFile(&opfPath) || !probe.setup() ||
+        !readItemContentsToStream(opfPath, probe, 512, StreamEarlyStop::Probe) || !probe.succeeded()) {
+      LOG_ERR("EBP", "Could not resolve source TOC for outline");
+      return false;
+    }
+    ncxFound = probe.ncxFound;
+    if (!probe.navHref.empty()) {
+      const std::string base = opfPath.substr(0, opfPath.find_last_of('/') + 1);
+      navPath = FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(base + probe.navHref));
+    }
+  }
+  // NCX navPoints have a linked content target; EPUB 3 allows unlinked groups.
+  if (navPath.empty()) return ncxFound;
+  IndexingMember nav(*this, navPath, nullptr);
+  size_t navSize = 0;
+  if (!nav.size(navSize)) return false;
+  const std::string base = navPath.substr(0, navPath.find_last_of('/') + 1);
+  TocNavParser scanner(base, navSize, nullptr);
+  struct Scan {
+    uint8_t* levels;
+    size_t count;
+    size_t index = 0;
+  } scan{levels, count};
+  scanner.setLevelVisitor(
+      [](void* context, uint8_t raw, uint8_t linked) {
+        auto& s = *static_cast<Scan*>(context);
+        if (s.index >= s.count || s.levels[s.index] != raw) return false;
+        s.levels[s.index++] = linked;
+        return true;
+      },
+      &scan);
+  if (!scanner.setup() || !nav.read(scanner, 1024) || !scanner.levelScanSucceeded() || scan.index != count) {
+    LOG_ERR("EBP", "Could not match source navigation to cached outline");
+    return false;
+  }
+  return true;
 }
 
 int Epub::getTocItemsCount() const {

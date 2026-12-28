@@ -161,6 +161,8 @@ class BookMetadataCache {
   SpineEntry getSpineEntry(int index);
   size_t getSpineCumulativeSize(int index);
   TocEntry getTocEntry(int index);
+  // Read levels in preorder without allocating titles or opening a second SD handle.
+  bool readTocLevels(uint8_t* levels, size_t count);
   int getSpineCount() const { return spineCount; }
   int getTocCount() const { return tocCount; }
   bool isLoaded() const { return loaded; }

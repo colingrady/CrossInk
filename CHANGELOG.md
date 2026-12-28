@@ -19,6 +19,7 @@
 - Dessen apps can show your current and best reading streaks and the last four weeks of daily reading time on this device.
 - On touch devices, swipe left or right in Settings to move between category tabs.
 - Choose **Book's Style**, **Auto** or **0–5** spaces under **Paragraph Indentation** for EPUBs. **Auto** replaces **Force Paragraph Indents**. Extra Paragraph Spacing now works independently. Adapted from [meat-holic’s #3727](https://github.com/crosspoint-reader/crosspoint-reader/pull/3727) and [brianhuster’s #4940](https://github.com/crosspoint-reader/crosspoint-reader/pull/4940).
+- Independently expand and collapse nested chapters in the EPUB chapter list, making long tables of contents easier to navigate (adapted from CrossPoint #4814).
 
 ### Changed
 

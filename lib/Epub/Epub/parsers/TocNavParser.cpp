@@ -4,6 +4,8 @@
 #include <Logging.h>
 #include <XmlParserUtils.h>
 
+#include <cstring>
+
 #include "Epub/BookMetadataCache.h"
 
 bool TocNavParser::setup() {
@@ -85,6 +87,10 @@ void XMLCALL TocNavParser::startElement(void* userData, const XML_Char* name, co
   }
 
   if (strcmp(name, "ol") == 0) {
+    if (self->levelVisitor && self->olDepth == UINT8_MAX) {
+      self->scanFailed = true;
+      return;
+    }
     self->olDepth++;
     self->state = IN_OL;
     return;
@@ -94,6 +100,7 @@ void XMLCALL TocNavParser::startElement(void* userData, const XML_Char* name, co
     self->state = IN_LI;
     self->currentLabel.clear();
     self->currentHref.clear();
+    if (self->levelVisitor) self->linkedLevels.reset(self->olDepth);
     return;
   }
 
@@ -125,17 +132,25 @@ void XMLCALL TocNavParser::endElement(void* userData, const XML_Char* name) {
   if (strcmp(name, "a") == 0 && self->state == IN_ANCHOR) {
     // Create TOC entry when closing anchor tag (we have all data now)
     if (!self->currentLabel.empty() && !self->currentHref.empty()) {
-      const std::string rawTarget = self->baseContentPath + self->currentHref;
-      const size_t pos = rawTarget.find('#');
-      const std::string rawPath = pos == std::string::npos ? rawTarget : rawTarget.substr(0, pos);
-      std::string href = FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(rawPath));
-      std::string anchor;
-
-      if (pos != std::string::npos) {
-        anchor = FsHelpers::decodeUriEscapes(rawTarget.substr(pos + 1));
+      if (self->levelVisitor && !self->scanFailed) {
+        uint8_t depth = 1;
+        for (unsigned i = 1; i < self->olDepth; ++i) {
+          if (self->linkedLevels.test(i)) ++depth;
+        }
+        if (!self->levelVisitor(self->levelContext, self->olDepth, depth)) self->scanFailed = true;
+        self->linkedLevels.set(self->olDepth);
       }
-
       if (self->cache) {
+        const std::string rawTarget = self->baseContentPath + self->currentHref;
+        const size_t pos = rawTarget.find('#');
+        const std::string rawPath = pos == std::string::npos ? rawTarget : rawTarget.substr(0, pos);
+        std::string href = FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(rawPath));
+        std::string anchor;
+
+        if (pos != std::string::npos) {
+          anchor = FsHelpers::decodeUriEscapes(rawTarget.substr(pos + 1));
+        }
+
         // olDepth gives us the nesting level (1-based from the outer ol)
         self->cache->createTocEntry(self->currentLabel, href, anchor, self->olDepth);
       }
@@ -153,6 +168,10 @@ void XMLCALL TocNavParser::endElement(void* userData, const XML_Char* name) {
   }
 
   if (strcmp(name, "ol") == 0 && self->state >= IN_NAV_TOC) {
+    if (self->levelVisitor) {
+      self->linkedLevels.reset(self->olDepth);
+      if (self->olDepth == 0) self->scanFailed = true;
+    }
     self->olDepth--;
     if (self->olDepth == 0) {
       self->state = IN_NAV_TOC;
