@@ -62,6 +62,8 @@ uint32_t wordLayoutIdentity(const ReaderRenderSpec& spec, const Epub& epub) {
   // layouts, including suspended sections; Book's Style and styles-off are unchanged.
   if (spec.embeddedStyle && spec.paragraphAlignment != static_cast<uint8_t>(CssTextAlign::None))
     identity ^= 0x50414C31u;
+  // Reflow styled chapters where a one-letter word can become a drop cap.
+  if (spec.embeddedStyle && spec.renderMode != EpubRenderMode::Light) identity ^= 0x53434131u;
 #if CROSSINK_SCALABLE_FONTS
   // Cached drop caps store their source font size and the width reserved for wrapping.
   if (spec.embeddedStyle && spec.renderMode != EpubRenderMode::Light) identity ^= 0xD40C4401u;

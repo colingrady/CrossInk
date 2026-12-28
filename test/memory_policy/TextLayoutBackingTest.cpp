@@ -192,6 +192,34 @@ TEST_F(TextLayoutBackingTest, DropCapLogicalWordSurvivesLayoutAndCacheForSelecti
   EXPECT_STREQ(restored->wordText(1), "world");
 }
 
+TEST_F(TextLayoutBackingTest, StandaloneDropCapKeepsItsOwnWordAndSourceRangeInCache) {
+  ParsedText text(false);
+  text.setInitialLetter("Å", 40, 10);
+  text.addWord("short", EpdFontFamily::REGULAR, false, false, false, 0, 12);
+  text.addWord("line", EpdFontFamily::REGULAR, false, false, false, 0, 18);
+  GfxRenderer renderer;
+  FsFile output;
+  ASSERT_TRUE(Storage.openFileForWrite("test", "initial", output));
+  ASSERT_TRUE(text.layoutAndExtractLines(renderer, 0, 480, [&](std::shared_ptr<TextBlock> block, uint32_t, uint32_t) {
+    ASSERT_TRUE(block->serialize(output));
+  }));
+  output.close();
+  FsFile input;
+  ASSERT_TRUE(Storage.openFileForRead("test", "initial", input));
+  auto line = TextBlock::deserialize(input);
+  ASSERT_NE(line, nullptr);
+  ASSERT_EQ(line->wordCount(), 3);
+  EXPECT_TRUE(line->standaloneInitial(0));
+  EXPECT_STREQ(line->wordText(0), "Å");
+  EXPECT_STREQ(line->visibleWordText(0), "Å");
+  EXPECT_EQ(line->wordXpos(0), -40);
+  EXPECT_EQ(line->wordSourceRange(0).start, 10u);
+  EXPECT_EQ(line->wordSourceRange(0).end, 11u);
+  EXPECT_TRUE(line->wordHasSpaceBefore(1));
+  EXPECT_STREQ(line->wordText(1), "short");
+  EXPECT_EQ(line->wordSourceRange(1).start, 12u);
+}
+
 TEST_F(TextLayoutBackingTest, MixedWordBaselinesAndScriptOffsetsMatchHighlightRedraw) {
   GfxRenderer renderer;
   renderer.scalable = true;

@@ -36,7 +36,7 @@ bool visit(const Page& page, const GfxRenderer& renderer, int font, int pageIdx,
     const int y = marginTop + line.yPos;
     const bool indent = hasPreviousLine && y != previousY && firstX > previousX + defaultHeight / 2 && !previousHyphen;
     if (!hasPreviousLine || y != previousY) {
-      previousX = firstX;
+      previousX = block.standaloneInitial(first) ? marginLeft + line.xPos : firstX;
       previousY = y;
       hasPreviousLine = true;
     }
@@ -58,7 +58,8 @@ bool visit(const Page& page, const GfxRenderer& renderer, int font, int pageIdx,
       word.x = marginLeft + line.xPos + bounds.xOffset;
       word.y = y;
       word.w = bounds.width;
-      word.h = line.lineHeight > 0 ? line.lineHeight : defaultHeight;
+      word.standaloneInitial = block.standaloneInitial(i);
+      word.h = bounds.heightOr(line.lineHeight > 0 ? line.lineHeight : defaultHeight);
       word.pageIdx = pageIdx;
       word.pageWordIndex = static_cast<uint16_t>(layoutOrdinal);
       word.tableSelection = line.tableSelection;

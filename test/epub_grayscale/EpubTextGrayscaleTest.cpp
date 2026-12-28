@@ -15,6 +15,7 @@
 
 #include "Epub/converters/DirectPixelWriter.h"
 #include "lib/Epub/Epub/blocks/ImageBlock.cpp"
+#include "src/activities/reader/ClipPageWords.h"
 #include "src/activities/reader/FootnoteLinkTargets.h"
 
 bool ImageDecoderFactory::supportsMemorySource(const std::string&) { return false; }
@@ -1513,6 +1514,36 @@ TEST(EpubTextGrayscaleTest, SamePageMenuEditsInvalidatePreparedText) {
   edited = original;
   ++edited.darkness;
   EXPECT_NE(original, edited);
+}
+
+TEST(EpubTextGrayscaleTest, StandaloneInitialUsesFullInsetWithoutStartingAnotherParagraph) {
+  fakeheap::reset();
+  RasterFont fixture(10);
+  HalDisplay display;
+  GfxRenderer renderer(display);
+  renderer.begin();
+  renderer.insertFont(1, EpdFontFamily(&fixture.font));
+  Page page;
+  page.elements.push_back(std::make_unique<PageDropCap>(36, 768, EpdFontFamily::REGULAR, "y", 5, 76));
+  auto first = std::shared_ptr<TextBlock>(new TextBlock({"", "short"}, {-40, 0},
+                                                        {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, {},
+                                                        {}, {false, true}, BlockStyle{}, {}, {}, "y"));
+  auto second = std::shared_ptr<TextBlock>(
+      new TextBlock({"line"}, {0}, {EpdFontFamily::REGULAR}, {}, {}, {}, {}, {}, BlockStyle{}));
+  page.elements.push_back(std::make_unique<PageLine>(first, 45, 16));
+  page.elements.push_back(std::make_unique<PageLine>(second, 45, 38));
+  std::vector<WordRef> words;
+  ASSERT_TRUE(ClipPageWords::visit(page, renderer, 1, 0, 0, 0, [&](size_t, const WordRef& word, std::string_view) {
+    words.push_back(word);
+    return true;
+  }));
+  ASSERT_EQ(words.size(), 3u);
+  EXPECT_EQ(words[0].x, 5);
+  EXPECT_EQ(words[0].w, 40);
+  EXPECT_EQ(words[0].h, 60 + 3 * 3);
+  EXPECT_EQ(words[0].bodyStartX(), words[1].x);
+  EXPECT_TRUE(words[1].hasSpaceBefore);
+  EXPECT_FALSE(words[2].paragraphStart);
 }
 
 TEST(EpubTextGrayscaleTest, IdlePageMatchesBothForegroundPassesAndCancellationRestoresLiveTarget) {

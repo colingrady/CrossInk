@@ -60,6 +60,7 @@ class WordSelectNavigator {
     // not participate in the body-text hyphen continuation heuristic.
     uint8_t isTableText : 1;
     uint8_t compoundSeparatorBefore : 2;
+    uint8_t standaloneInitial : 1 = 0;
     uint8_t focusBoundary = 0;
     uint16_t focusSuffixX = 0;
     int heightOr(const int fallback) const { return lineHeight ? lineHeight : fallback; }

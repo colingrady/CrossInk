@@ -1678,7 +1678,11 @@ TextBlock adds `wordSizesPresent` and `initialLetterBytes` bytes before
 `textBytes`. Its arena optionally stores one point-size byte per word after
 the whitespace bitset, before UTF-8 text; zero uses the block font. The initial
 letter prefix (0–12 bytes) remains in the first logical word for lookups and
-clippings, while ordinary text rendering skips it. After the packed arena,
+clippings, while ordinary text rendering skips it. When the prefix covers the
+entire first word, that word is a standalone initial. Its negative x offset
+locates it in the reserved inset. The preceding drop cap supplies the baseline
+for selection. Styled layouts outside Light mode rebuild automatically,
+including suspended sections. The binary format is unchanged. After the packed arena,
 a boolean byte enables one `u32` CSS family hash per word before the ruby count.
 A zero family keeps the reader font.
 

@@ -563,7 +563,8 @@ bool DictionaryWordSelectActivity::extractWords() {
     const uint16_t sourceWordCount = block->wordCount();
     const int rubyShift = block->getRubyShift(block->maxAscender(renderer, lineFontId));
     int16_t lineGapWidth = naturalSpaceWidth;
-    if (sourceWordCount >= 2 && block->wordTextLen(0) > 0) {
+    // The inset occupied by a drop cap is not a normal inter-word gap.
+    if (sourceWordCount >= 2 && !block->standaloneInitial(0) && block->wordTextLen(0) > 0) {
       const char* firstWord = block->visibleWordText(0);
       const size_t firstLength = block->visibleWordTextLen(0);
       const auto firstStyle = block->wordStyle(0);
@@ -608,7 +609,9 @@ bool DictionaryWordSelectActivity::extractWords() {
 
       if (!containsDictionaryWordPartSeparator(wordText, wordLength)) {
         int16_t wordWidth;
-        if (focusBoundary > 0 && focusSuffixX > 0) {
+        if (block->standaloneInitial(wordIndex)) {
+          wordWidth = static_cast<int16_t>(sourceGeometry.width);
+        } else if (focusBoundary > 0 && focusSuffixX > 0) {
           wordWidth = measureWordAdvanceX(renderer, wordFontId, wordText, wordLength, wordStyle, focusBoundary,
                                           focusSuffixX, wordIsRtl, sanitizeScratch, scratchHalf);
         } else if (wordIndex + 1 < sourceWordCount) {
@@ -625,7 +628,8 @@ bool DictionaryWordSelectActivity::extractWords() {
         }
 
         bool joinWithoutSpaceBefore = false;
-        if (lastSelectableWordIndex == static_cast<int>(wordIndex) - 1 && workingSet_.wordCount > 0) {
+        if (lastSelectableWordIndex == static_cast<int>(wordIndex) - 1 && workingSet_.wordCount > 0 &&
+            !block->standaloneInitial(wordIndex - 1)) {
           const uint16_t previousIndex = wordIndex - 1;
           const auto previousStyle = block->wordStyle(previousIndex);
           const int16_t previousMeasuredWidth = static_cast<int16_t>(renderer.getTextAdvanceX(
@@ -663,7 +667,8 @@ bool DictionaryWordSelectActivity::extractWords() {
         word.width = wordWidth;
         word.style = wordStyle;
         word.fontId = wordFontId;
-        word.setLineHeight(line.lineHeight);
+        word.standaloneInitial = block->standaloneInitial(wordIndex);
+        word.setLineHeight(sourceGeometry.heightOr(line.lineHeight));
         word.isRtl = wordIsRtl;
         word.joinWithoutSpaceBefore = joinWithoutSpaceBefore;
         word.isTableText = line.isTableText;

@@ -389,7 +389,12 @@ bool WordSelectNavigator::selectNearestWord(const int x, const int y, const int 
   for (size_t r = 0; r < rows.size(); ++r) {
     const auto& row = rows[r];
     if (!row.wordCount) continue;
-    const int dy = std::abs(row.yPos + words[row.firstWord].heightOr(lineHeight) / 2 - y);
+    const auto& first = words[row.firstWord];
+    if (first.standaloneInitial && x >= first.screenX && x < first.screenX + first.width && y >= first.screenY &&
+        y < first.screenY + first.heightOr(lineHeight))
+      return selectIndex(row.firstWord);
+    const int rowHeight = first.standaloneInitial ? lineHeight : first.heightOr(lineHeight);
+    const int dy = std::abs(row.yPos + rowHeight / 2 - y);
     if (dy < bestY) {
       nearestRow = &row;
       bestY = dy;
@@ -543,6 +548,11 @@ void WordSelectNavigator::drawSingleHighlight(const GfxRenderer& renderer, int l
   if (!w) return;
   const auto rect = highlightBounds(*w, lineHeight);
   if (rect.width <= 0) return;
+  // The page already contains the scaled glyph. Preserve its shape when highlighting.
+  if (w->standaloneInitial) {
+    renderer.invertRect(rect.x, rect.y, rect.width, rect.height);
+    return;
+  }
   renderer.fillRect(rect.x, rect.y, rect.width, rect.height, foregroundBlack);
   // Redrawn glyphs (e.g. italic overhangs) must not change pixels outside the
   // painted highlight or its differential snapshot.

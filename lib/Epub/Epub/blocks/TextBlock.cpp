@@ -429,6 +429,7 @@ void TextBlock::renderOrMeasure(const GfxRenderer& renderer, int fontId, const i
     if (collectBounds) renderer.beginTextBounds(bounds);
     const uint16_t end = std::min<int>(numWords, (group + 1) * groupSize);
     for (uint16_t i = group * groupSize; i < end; i++) {
+      if (standaloneInitial(i)) continue;  // PageDropCap paints this word.
       fontId = wordFontId(renderer, baseFont, i);
       const int ascender = renderer.getFontAscenderSize(fontId);
       const char* word = visibleWordText(i);

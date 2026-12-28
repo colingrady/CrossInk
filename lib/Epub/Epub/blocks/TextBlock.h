@@ -133,8 +133,16 @@ class TextBlock final : public Block {
   int getRubyShift(int ascender) const { return hasRuby() ? (ascender / 2) : 0; }
   const std::vector<std::string>& getRubyTexts() const { return rubyTexts; }
 
-  const char* visibleWordText(uint16_t i) const { return wordText(i) + (i == 0 ? initialLetterBytes : 0); }
-  uint16_t visibleWordTextLen(uint16_t i) const { return wordTextLen(i) - (i == 0 ? initialLetterBytes : 0); }
+  // A prefix covering the entire token is a selectable word in the drop-cap inset.
+  bool standaloneInitial(uint16_t i) const {
+    return i == 0 && initialLetterBytes && initialLetterBytes == wordTextLen(i);
+  }
+  const char* visibleWordText(uint16_t i) const {
+    return wordText(i) + (i == 0 && !standaloneInitial(i) ? initialLetterBytes : 0);
+  }
+  uint16_t visibleWordTextLen(uint16_t i) const {
+    return wordTextLen(i) - (i == 0 && !standaloneInitial(i) ? initialLetterBytes : 0);
+  }
   int wordYOffset(const GfxRenderer& renderer, int fontId, uint16_t i) const;
   // Font sizes occupy the low six bits of the optional per-word byte.
   static constexpr uint8_t HIDDEN_WORD = 0x80;

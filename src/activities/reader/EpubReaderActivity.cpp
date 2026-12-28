@@ -6151,7 +6151,8 @@ void EpubReaderActivity::startClipSelection(const DictionaryClippingRequest* dic
             word.x = layout.marginLeft + line.xPos + geometry.xOffset;
             word.y = layout.marginTop + line.yPos;
             word.w = geometry.width;
-            word.h = line.lineHeight > 0 ? line.lineHeight : lineHeight;
+            word.standaloneInitial = block.standaloneInitial(i);
+            word.h = geometry.heightOr(line.lineHeight > 0 ? line.lineHeight : lineHeight);
             word.pageIdx = pageIdx;
             word.pageWordIndex = static_cast<uint16_t>(wordIndexOnPage);
             word.tableSelection = line.tableSelection;
@@ -6193,9 +6194,10 @@ void EpubReaderActivity::startClipSelection(const DictionaryClippingRequest* dic
         if (!newLine) continue;
 
         const bool byEmSpace = hasEmSpacePrefix(wordStore.text(wordStore.words[i]));
-        const bool byIndent = !byEmSpace && previousLineFirstIdx >= 0 &&
-                              wordStore.words[i].x > wordStore.words[previousLineFirstIdx].x + indentThreshold &&
-                              !endsWithHyphen(wordStore.words[i - 1]);
+        const bool byIndent =
+            !byEmSpace && previousLineFirstIdx >= 0 &&
+            wordStore.words[i].x > wordStore.words[previousLineFirstIdx].bodyStartX() + indentThreshold &&
+            !endsWithHyphen(wordStore.words[i - 1]);
         if (byEmSpace || byIndent) {
           wordStore.words[i].paragraphStart = true;
         }
@@ -10900,7 +10902,7 @@ void EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
         line.lineHeight, SETTINGS.lineHeightPercent);
     const int wordY = band.y;
     int wordW = geometry.width - skipX;
-    const int wordH = band.height;
+    const int wordH = geometry.heightOr(band.height);
     if (wordIndex + 1 < block.wordCount()) {
       const uint16_t nextIndex = static_cast<uint16_t>(wordIndex + 1);
       const char* nextWordText = block.wordText(nextIndex);
@@ -10978,9 +10980,10 @@ void EpubReaderActivity::drawSearchHighlight(const Page& page, const int fontId,
         SETTINGS.ruledLines && line.lineHeight ? line.lineHeight : block.maxLineHeight(renderer, fontId),
         line.lineHeight, SETTINGS.lineHeightPercent);
     const int x = orientedMarginLeft + line.xPos + geometry.xOffset;
-    if (geometry.width > 0 && band.height > 2) {
-      renderer.drawRect(x - 3, band.y, geometry.width + 6, band.height, true);
-      renderer.drawRect(x - 2, band.y + 1, geometry.width + 4, band.height - 2, true);
+    const int height = geometry.heightOr(band.height);
+    if (geometry.width > 0 && height > 2) {
+      renderer.drawRect(x - 3, band.y, geometry.width + 6, height, true);
+      renderer.drawRect(x - 2, band.y + 1, geometry.width + 4, height - 2, true);
     }
     return true;
   });

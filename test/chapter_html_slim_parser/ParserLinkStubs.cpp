@@ -26,7 +26,7 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
                      const std::vector<EpdFontFamily::Style>&, const std::vector<uint8_t>&,
                      const std::vector<uint16_t>&, const std::vector<uint16_t>&, const std::vector<uint8_t>& wordFlags,
                      const std::vector<bool>&, const BlockStyle& blockStyle, std::vector<std::string> rubyTexts,
-                     const std::vector<uint8_t>& wordSizes, const char*, int8_t characterSpacing,
+                     const std::vector<uint8_t>& wordSizes, const char* initialLetter, int8_t characterSpacing,
                      const std::vector<uint32_t>& fontFamilies, const std::vector<SourceRange>& sourceRanges,
                      const std::vector<std::string>&)
     : blockStyle(blockStyle),
@@ -42,7 +42,8 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
   const size_t positionBytes = wordXpos.size() * sizeof(int16_t);
   const size_t offsetBytes = words.size() * sizeof(uint16_t);
   const size_t flagBytes = wordFlags.size() + wordSizes.size();
-  size_t textBytes = 0;
+  initialLetterBytes = std::strlen(initialLetter);
+  size_t textBytes = initialLetterBytes;
   for (const auto& word : words) textBytes += word.size() + 1;
   arena = std::make_unique<uint8_t[]>(sourceBytes + positionBytes + offsetBytes + flagBytes + textBytes);
   auto* offsets = reinterpret_cast<uint16_t*>(arena.get() + sourceBytes + positionBytes);
@@ -50,6 +51,10 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
   size_t textIndex = 0;
   for (size_t i = 0; i < words.size(); ++i) {
     offsets[i] = static_cast<uint16_t>(textIndex);
+    if (!i && initialLetterBytes) {
+      std::memcpy(text, initialLetter, initialLetterBytes);
+      textIndex += initialLetterBytes;
+    }
     std::memcpy(text + textIndex, words[i].c_str(), words[i].size() + 1);
     textIndex += words[i].size() + 1;
   }

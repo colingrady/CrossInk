@@ -256,7 +256,9 @@ class ChapterHtmlSlimParser {
   struct DropCapState {
     char text[MAX_DROP_CAP_BYTES + 1] = {};
     uint8_t length = 0, codepoints = 0, lines = 0;
-    bool bold = false, firstLetterPending = false;
+    bool bold = false, firstLetterPending = false, standalone = false;
+    uint8_t inlineSize = 0;
+    EpdFontFamily::Style inlineStyle = EpdFontFamily::REGULAR;
     int spanDepth = -1;
     uint32_t visibleOffset = 0, referenceOffset = 0, sourceOffset = 0;
     uint32_t fontFamily = 0;
@@ -386,6 +388,7 @@ class ChapterHtmlSlimParser {
   void resolveRemainingAnchors(uint16_t page);
   void addPendingPublisherPageMarker(const char* label, const char* anchor);
   void attachPendingPublisherPageMarkers(int yPos, bool includeLineEnd = true);
+  EpdFontFamily::Style currentWordStyle() const;
   void flushPartWordBuffer();
   void queueInlinePadding(const CssStyle& cssStyle);
   void flushLongTextRunIfNeeded(bool force = false, bool flushLastLine = false);

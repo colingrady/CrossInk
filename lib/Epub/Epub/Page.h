@@ -104,6 +104,7 @@ class PageDropCap final : public PageElement {
  public:
   PageDropCap(uint8_t fontSize, uint16_t scale256, EpdFontFamily::Style style, const char* utf8, int16_t xPos,
               int16_t yPos, uint32_t fontFamily = 0);
+  int inkDescent(const GfxRenderer& renderer, int sectionFontId) const;
   const char* getText() const { return text; }
   uint8_t getFontSize() const { return fontSize; }
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset, bool foregroundBlack = true) override;
@@ -172,6 +173,7 @@ struct PageTextLine {
   // unsupported table shapes use the sentinel, so their selection behavior is
   // unchanged.
   uint16_t tableSelection = UINT16_MAX;
+  const PageDropCap* dropCap = nullptr;
 };
 
 using PageTextLineVisitor = bool (*)(const PageTextLine& line, void* context);

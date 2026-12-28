@@ -25,7 +25,7 @@ class ParsedText {
   };
   // For same-length case corrections before inline text is laid out.
   char* lastWordForCase() { return words.empty() ? nullptr : words.back().data(); }
-  void setInitialLetter(const char* prefix);
+  void setInitialLetter(const char* prefix, int16_t standaloneWidth = 0, uint32_t sourceOffset = 0);
   struct InlineImagePlacement {
     uint16_t id;
     int16_t x;
@@ -43,6 +43,8 @@ class ParsedText {
   // triggers that. The per-token parallel arrays below stay vectors: 1 byte / 1 bit
   // each, they never approach the contiguous-block ceiling.
   char initialLetter[13] = {};
+  int16_t standaloneWidth = 0;
+  uint32_t initialSourceOffset = 0;
   std::deque<std::string> words;
   std::vector<EpdFontFamily::Style> wordStyles;
   std::vector<uint32_t> wordFontFamilies;  // allocated only for publisher fonts

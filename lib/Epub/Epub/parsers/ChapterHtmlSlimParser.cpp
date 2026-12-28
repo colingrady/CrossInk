@@ -1219,7 +1219,7 @@ bool ChapterHtmlSlimParser::layoutText(const bool includeLastLine) {
     style.textIndent = 0;
     style.textIndentDefined = true;
     currentTextBlock->setContinuation(true);
-    currentTextBlock->setInitialLetter(cap.text);
+    currentTextBlock->setInitialLetter(cap.text, cap.standalone ? capWidth : 0, cap.sourceOffset);
     const int capPage = completedPageCount;
     style.marginLeft += capWidth;
     const bool ok = currentTextBlock->layoutAndExtractLines(renderer, layoutFont, width - capWidth, emitLine,
@@ -1564,7 +1564,7 @@ void ChapterHtmlSlimParser::addPendingPublisherPageMarker(const char* label, con
   }
 
   PendingPublisherPageMarker marker;
-  marker.wordIndex = wordsLaidOut + (currentTextBlock ? currentTextBlock->size() : 0);
+  marker.wordIndex = wordsLaidOut + dropCap.standalone + (currentTextBlock ? currentTextBlock->size() : 0);
   if (hasLabel) strncpy(marker.label, label, sizeof(marker.label) - 1);
   if (hasAnchor) marker.anchor = anchor;
   pendingPublisherPageMarkers.push_back(std::move(marker));
@@ -1661,34 +1661,7 @@ bool ChapterHtmlSlimParser::makeRoomForWordCodepoint(const unsigned char* next) 
 }
 
 // flush the contents of partWordBuffer to currentTextBlock
-void ChapterHtmlSlimParser::flushPartWordBuffer() {
-  if (lowMemoryAbort) {
-    partWordBufferIndex = 0;
-    partWordSourceGaps.clear();
-    partWordInlinePadding = 0;
-    nextWordContinues = false;
-    return;
-  }
-
-  if (partWordBufferIndex > 0) {
-    partWordBuffer()[partWordBufferIndex] = '\0';
-    const bool lowercase = effectiveTextTransform == CssTextTransform::Lowercase;
-    bool precedingLetter = false;
-    if (nextWordContinues && (pendingFinalSigma || lowercase)) {
-      char* previous = currentCompactTable ? currentCompactTable->lastWordForCase()
-                       : currentTextBlock  ? currentTextBlock->lastWordForCase()
-                                           : nullptr;
-      precedingLetter = resolveSigmaBoundary(previous, partWordBuffer(), pendingFinalSigma);
-    }
-    pendingFinalSigma = false;
-    if (effectiveTextTransform != CssTextTransform::None) {
-      partWordBufferIndex = applyTextTransform(partWordBuffer(), effectiveTextTransform, capitalizePending,
-                                               precedingLetter, &pendingFinalSigma);
-    } else if (capitalizePending) {
-      advanceCapitalizePending(partWordBuffer(), capitalizePending);
-    }
-  }
-
+EpdFontFamily::Style ChapterHtmlSlimParser::currentWordStyle() const {
   // Determine font style from depth-based tracking and CSS effective style
   const bool isBold = boldUntilDepth < depth || effectiveBold;
   const bool isItalic = italicUntilDepth < depth || effectiveItalic;
@@ -1718,6 +1691,38 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
     fontStyle = static_cast<EpdFontFamily::Style>(fontStyle | EpdFontFamily::SMALL_CAPS);
   }
 
+  return fontStyle;
+}
+
+void ChapterHtmlSlimParser::flushPartWordBuffer() {
+  if (lowMemoryAbort) {
+    partWordBufferIndex = 0;
+    partWordSourceGaps.clear();
+    partWordInlinePadding = 0;
+    nextWordContinues = false;
+    return;
+  }
+
+  if (partWordBufferIndex > 0) {
+    partWordBuffer()[partWordBufferIndex] = '\0';
+    const bool lowercase = effectiveTextTransform == CssTextTransform::Lowercase;
+    bool precedingLetter = false;
+    if (nextWordContinues && (pendingFinalSigma || lowercase)) {
+      char* previous = currentCompactTable ? currentCompactTable->lastWordForCase()
+                       : currentTextBlock  ? currentTextBlock->lastWordForCase()
+                                           : nullptr;
+      precedingLetter = resolveSigmaBoundary(previous, partWordBuffer(), pendingFinalSigma);
+    }
+    pendingFinalSigma = false;
+    if (effectiveTextTransform != CssTextTransform::None) {
+      partWordBufferIndex = applyTextTransform(partWordBuffer(), effectiveTextTransform, capitalizePending,
+                                               precedingLetter, &pendingFinalSigma);
+    } else if (capitalizePending) {
+      advanceCapitalizePending(partWordBuffer(), capitalizePending);
+    }
+  }
+
+  const auto fontStyle = currentWordStyle();
   const bool backgroundSpace = pendingBackgroundSpace && effectiveBackgroundBlack;
   pendingBackgroundSpace = false;
   if (currentCompactTable && currentCompactTable->valid() && currentCompactTable->hasActiveCell()) {
@@ -4712,6 +4717,11 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
         (!isWhitespace(s[i]) || (self->effectivePreserveWhitespace && s[i] != '\r' && s[i] != '\n'))) {
       self->stampPendingAnchorOffsets(codepointOffset);
     }
+    // More text in the same oversized span means ordinary styled words.
+    if (self->dropCap.standalone && self->dropCap.spanDepth >= 0 && !isWhitespace(s[i])) {
+      self->cancelDropCapToWord();
+      self->flushPartWordBuffer();
+    }
     if (self->effectiveHidden && (self->dropCap.firstLetterPending || self->dropCap.spanDepth >= 0)) {
       self->cancelDropCapToWord();
     }
@@ -4721,6 +4731,8 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       utf8NextCodepoint(&end);
       const int bytes = static_cast<int>(end - begin);
       if (self->dropCap.length == 0) {
+        self->dropCap.inlineSize = self->effectiveInlineFontSize;
+        self->dropCap.inlineStyle = self->currentWordStyle();
         self->dropCap.visibleOffset = codepointOffset;
         self->dropCap.sourceOffset = codepointSourceOffset;
         self->dropCap.referenceOffset = codepointReferenceOffset;
@@ -4736,11 +4748,20 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
         continue;
       }
     }
-    // A one-letter word must remain its own selectable token, not become a
-    // prefix on the next word. Fall back to ordinary text at that boundary.
-    if (isWhitespace(s[i]) && self->dropCap.length && self->partWordBufferIndex == 0 && self->currentTextBlock &&
-        self->currentTextBlock->isEmpty()) {
-      self->cancelDropCapToWord();
+    // A separator can be inside the styled span or immediately after it.
+    // Keep the initial separate from the following word when we wrap the line.
+    if (isWhitespace(s[i]) && self->dropCap.length && !self->dropCap.standalone && self->partWordBufferIndex == 0 &&
+        self->currentTextBlock && self->currentTextBlock->isEmpty()) {
+      auto& cap = self->dropCap;
+      const auto* cursor = reinterpret_cast<const unsigned char*>(cap.text);
+      // Links and shaded words need the ordinary inline metadata.
+      if (cap.codepoints == 1 && !self->insideFootnoteLink && !self->effectiveBackgroundBlack &&
+          !self->effectivePreserveWhitespace && !self->currentTextBlock->getBlockStyle().isRtl &&
+          !isDropCapPunctuation(utf8NextCodepoint(&cursor))) {
+        cap.standalone = true;
+      } else {
+        self->cancelDropCapToWord();
+      }
     }
     if (self->effectivePreserveWhitespace && isWhitespace(s[i]) && self->tableDepth == 0) {
       if (self->partWordBufferIndex > 0) self->flushPartWordBuffer();
@@ -5020,6 +5041,16 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     return;
   }
 
+  // A paragraph consisting only of the initial has no text to wrap.
+  if (headerOrBlockTag && self->dropCap.standalone && !self->partWordBufferIndex && self->currentTextBlock &&
+      self->currentTextBlock->isEmpty()) {
+    const auto& cap = self->dropCap;
+    self->currentTextBlock->addWord(cap.text, cap.inlineStyle, false, false, false, 0, cap.visibleOffset,
+                                    cap.referenceOffset, 0, false, cap.inlineSize, cap.fontFamily, true,
+                                    cap.sourceOffset);
+    self->dropCap = {};
+  }
+
   // Flush buffer with current style BEFORE any style changes
   if (self->partWordBufferIndex > 0) {
     // Flush if style will change OR if we're closing a block/structural element
@@ -5060,8 +5091,8 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       strncpy(entry.href, self->currentFootnote.href, sizeof(entry.href) - 1);
       entry.href[sizeof(entry.href) - 1] = '\0';
       entry.linkId = self->currentFootnote.linkId;
-      int wordIndex =
-          self->wordsExtractedInBlock + (self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0);
+      int wordIndex = self->wordsExtractedInBlock + self->dropCap.standalone +
+                      (self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0);
       self->pendingFootnotes.push_back({wordIndex, entry});
       if (self->pendingFootnotes.size() >= MAX_PENDING_FOOTNOTES_BEFORE_LAYOUT && self->tableDepth == 0) {
         if (self->partWordBufferIndex > 0) {

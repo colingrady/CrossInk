@@ -253,6 +253,12 @@ PageDropCap::PageDropCap(const uint8_t fontSize, const uint16_t scale256, const 
   strncpy(text, utf8, MAX_TEXT_BYTES);
 }
 
+int PageDropCap::inkDescent(const GfxRenderer& renderer, const int sectionFontId) const {
+  const int font = renderer.resolveBookFont(sectionFontId, fontFamily, fontSize);
+  const auto bounds = renderer.getTextVerticalBounds(font, text, style);
+  return (std::max(0, bounds.bottom - renderer.getFontAscenderSize(font)) * scale256 + 255) / 256;
+}
+
 void PageDropCap::render(GfxRenderer& renderer, const int sectionFontId, const int xOffset, const int yOffset,
                          const bool foregroundBlack) {
   // A sized variant that can no longer be loaded draws from the section font instead.
@@ -697,17 +703,24 @@ bool Page::hasRecoverableUnshapedText(const GfxRenderer& renderer, const int fon
 bool Page::forEachTextLine(const PageTextLineVisitor visitor, void* context) const {
   if (!visitor) return false;
 
+  const PageDropCap* cap = nullptr;
   for (size_t elementIndex = 0; elementIndex < elements.size(); ++elementIndex) {
     const auto& element = elements[elementIndex];
     if (!element) continue;
 
+    if (element->getTag() == TAG_PageDropCap) {
+      cap = static_cast<const PageDropCap*>(element.get());
+      continue;
+    }
     if (element->getTag() == TAG_PageLine) {
       const auto& line = static_cast<const PageLine&>(*element);
-      if (line.getBlock() && !visitor({line.getBlock().get(), line.xPos, line.yPos, 0, 0, 0, 0,
-                                       line.getBlock()->getBlockStyle().lineHeight},
-                                      context)) {
-        return false;
+      if (line.getBlock()) {
+        PageTextLine text{line.getBlock().get(), line.xPos, line.yPos};
+        text.lineHeight = text.block->getBlockStyle().lineHeight;
+        text.dropCap = cap;
+        if (!visitor(text, context)) return false;
       }
+      cap = nullptr;
       continue;
     }
 

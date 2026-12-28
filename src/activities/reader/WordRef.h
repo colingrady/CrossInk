@@ -25,6 +25,8 @@ struct WordRef {
   bool hasSpaceBefore : 1 = false;
   bool followsWordInBlock : 1 = false;
   uint8_t trackingJoinSlack : 2 = 0;
+  bool standaloneInitial : 1 = false;
+  int bodyStartX() const { return standaloneInitial ? x + w : x; }
   uint32_t sourceStart = UINT32_MAX;
   uint32_t sourceEnd = UINT32_MAX;
 };

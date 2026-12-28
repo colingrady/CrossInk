@@ -679,7 +679,9 @@ void ParsedText::eraseInlinePaddingPrefix(const size_t count) {
   }
 }
 
-void ParsedText::setInitialLetter(const char* prefix) {
+void ParsedText::setInitialLetter(const char* prefix, int16_t width, uint32_t sourceOffset) {
+  standaloneWidth = width;
+  initialSourceOffset = sourceOffset;
   const size_t length = std::min<size_t>(strlen(prefix), sizeof(initialLetter) - 1);
   memcpy(initialLetter, prefix, length);
   initialLetter[length] = '\0';
@@ -1935,7 +1937,8 @@ bool ParsedText::extractLine(Arena& scratchArena, const size_t breakIndex, const
       const auto characters = countCodepoints(words[sourceIndex]) -
                               ((wordBackgroundBlack[sourceIndex] & TextBlock::WORD_FLAG_INSERTED_HYPHEN) ? 1U : 0U);
       source.end = source.start + sourceLengthAt(sourceIndex, characters);
-      if (i == 0 && initialLetter[0]) source.start -= std::min(source.start, countCodepoints(initialLetter));
+      if (i == 0 && initialLetter[0] && !standaloneWidth)
+        source.start -= std::min(source.start, countCodepoints(initialLetter));
     }
     lineSourceRangesScratch.push_back(source);
     if (shouldResolveVisualOrder && words[sourceIndex][0] == '\x01') {
@@ -2213,12 +2216,13 @@ bool ParsedText::extractLine(Arena& scratchArena, const size_t breakIndex, const
     }
   }
 
+  const size_t outputCount = lineWordCount + (standaloneWidth != 0);
   std::vector<TextBlock::SourceRange> outSourceRanges;
-  outSourceRanges.reserve(lineWordCount);
+  outSourceRanges.reserve(outputCount);
   std::vector<uint32_t> outFontFamilies;
-  if (!wordFontFamilies.empty()) outFontFamilies.reserve(lineWordCount);
+  if (!wordFontFamilies.empty()) outFontFamilies.reserve(outputCount);
   std::vector<uint8_t> outFontSizes;
-  if (!wordFontSizes.empty()) outFontSizes.reserve(lineWordCount);
+  if (!wordFontSizes.empty()) outFontSizes.reserve(outputCount);
   std::vector<std::string> displayForms;
   std::vector<std::string> outWords;
   std::vector<int16_t> outXPos;
@@ -2230,20 +2234,40 @@ bool ParsedText::extractLine(Arena& scratchArena, const size_t breakIndex, const
   std::vector<std::string> outRubyTexts;
   lineImagesScratch.clear();
   auto& outHasSpaceBefore = lineHasSpaceBeforeScratch;
-  outWords.reserve(lineWordCount);
-  outXPos.reserve(lineWordCount);
-  outStyles.reserve(lineWordCount);
+  outWords.reserve(outputCount);
+  outXPos.reserve(outputCount);
+  outStyles.reserve(outputCount);
   outHasSpaceBefore.clear();
-  outHasSpaceBefore.reserve(lineWordCount);
+  outHasSpaceBefore.reserve(outputCount);
   if (lineHasFocusSplit) {
-    outBoundaries.reserve(lineWordCount);
-    outRunOffsets.reserve(lineWordCount);
+    outBoundaries.reserve(outputCount);
+    outRunOffsets.reserve(outputCount);
   }
   if (lineHasGuideDot) {
-    outGuideDotXOffset.reserve(lineWordCount);
+    outGuideDotXOffset.reserve(outputCount);
   }
   if (lineHasBackgroundFlags) {
-    outBackgroundBlack.reserve(lineWordCount);
+    outBackgroundBlack.reserve(outputCount);
+  }
+
+  // PageDropCap already occupies the left inset. Give it a logical word
+  // after line breaking so it cannot add width, a gap, or a taller baseline.
+  // TextBlock prepends the initial to the empty first slot during packing.
+  if (standaloneWidth) {
+    outWords.emplace_back();
+    outXPos.push_back(-standaloneWidth);
+    outStyles.push_back(EpdFontFamily::REGULAR);
+    outSourceRanges.push_back({initialSourceOffset, initialSourceOffset + 1});
+    outHasSpaceBefore.push_back(false);
+    if (!wordFontSizes.empty()) outFontSizes.push_back(0);
+    if (!wordFontFamilies.empty()) outFontFamilies.push_back(0);
+    if (!lineRubyTexts.empty()) outRubyTexts.emplace_back();
+    if (lineHasFocusSplit) {
+      outBoundaries.push_back(0);
+      outRunOffsets.push_back(0);
+    }
+    if (lineHasGuideDot) outGuideDotXOffset.push_back(0);
+    if (lineHasBackgroundFlags) outBackgroundBlack.push_back(0);
   }
 
   for (size_t i = 0; i < lineWordCount; i++) {
@@ -2267,7 +2291,7 @@ bool ParsedText::extractLine(Arena& scratchArena, const size_t breakIndex, const
                      : 0;
 
     if (hasIndicWords && indic::containsIndic(lineWords[i].c_str())) {
-      if (displayForms.empty()) displayForms.resize(lineWordCount);
+      if (displayForms.empty()) displayForms.resize(outputCount);
       const auto dir = wordIsRtl ? BidiUtils::BidiBaseDir::RTL : BidiUtils::BidiBaseDir::LTR;
       auto& form = displayForms[outWords.size()];
       if (renderer.resolveForDisplay(tokenFontId, lineWords[i].c_str(), lineWordStyles[i], dir, form)) {
@@ -2282,7 +2306,7 @@ bool ParsedText::extractLine(Arena& scratchArena, const size_t breakIndex, const
     outStyles.push_back(lineWordStyles[i]);
     const bool continues = willReorder ? reorderedContinuesScratch[i] : wordContinues[lastBreakAt + i];
     const bool noSpaceBefore = willReorder ? reorderedNoSpaceBeforeScratch[i] : wordNoSpaceBefore[lastBreakAt + i];
-    outHasSpaceBefore.push_back(!continues && !noSpaceBefore);
+    outHasSpaceBefore.push_back((standaloneWidth && outWords.size() == 2) || (!continues && !noSpaceBefore));
     if (lineHasFocusSplit) {
       outBoundaries.push_back(boundary);
       outRunOffsets.push_back(runOffset);
@@ -2313,6 +2337,7 @@ bool ParsedText::extractLine(Arena& scratchArena, const size_t breakIndex, const
                                            std::move(outRubyTexts), outFontSizes, initialLetter, characterSpacing,
                                            outFontFamilies, outSourceRanges, displayForms);
   initialLetter[0] = '\0';
+  standaloneWidth = 0;
   if (!block->valid()) {
     LOG_ERR("PTX", "Dropping line: TextBlock arena allocation failed");
     return false;
