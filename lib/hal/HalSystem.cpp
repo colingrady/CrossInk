@@ -4,6 +4,7 @@
 
 #include "AppVersion.h"
 #include "Arduino.h"
+#include "C3CrashDiagnostics.h"
 #include "FilePublication.h"
 #include "HalStorage.h"
 #include "Logging.h"
@@ -248,6 +249,10 @@ void IRAM_ATTR __wrap_panic_print_backtrace(const void* frame, int core) {
   __real_panic_print_backtrace(frame, core);
   return;
 #else
+#if CONFIG_IDF_TARGET_ESP32C3
+  // Never pair a fresh exception frame with retained context from an earlier panic.
+  C3CrashDiagnostics::clear();
+#endif
   for (size_t i = 0; i < MAX_PANIC_STACK_DEPTH; i++) {
     panicStack[i].sp = 0;
   }
@@ -257,6 +262,9 @@ void IRAM_ATTR __wrap_panic_print_backtrace(const void* frame, int core) {
 
   // Publish the exception snapshot even if further diagnostics fail.
   panicCaptureMarker = PANIC_CAPTURE_MAGIC;
+#if CONFIG_IDF_TARGET_ESP32C3
+  C3CrashDiagnostics::capture(*static_cast<const esp_cpu_frame_t*>(frame));
+#endif
   const uint32_t sp = panicRiscvRegisters.sp;
   const size_t rows = riscvPanicStackRows(sp, panicRiscvRegisters.stackMin, panicRiscvRegisters.stackMax);
   for (size_t i = 0; i < rows; ++i) {
@@ -283,6 +291,9 @@ bool retryPendingPanicReport() {
 }  // namespace
 
 void begin() {
+#if CONFIG_IDF_TARGET_ESP32C3
+  C3CrashDiagnostics::begin();
+#endif
 #if defined(BOARD_HAS_PSRAM) && CONFIG_SPIRAM_BOOT_INIT && !defined(SIMULATOR)
   // SD firmware updates replace the app but retain the installed bootloader.
   // Older bootloaders do not initialize PSRAM as this Arduino SDK expects.
@@ -344,12 +355,18 @@ void checkPanic() {
   // releases the old logs and consumes the retained report.
   pendingPanicReport = 0;
   panicCaptureMarker = 0;
+#if CONFIG_IDF_TARGET_ESP32C3
+  C3CrashDiagnostics::clear();
+#endif
   clearLastLogs();
   pauseLogRetention(false);
   LOG_INF("SYS", "Dumped panic info to SD card");
 }
 
 void clearPanic() {
+#if CONFIG_IDF_TARGET_ESP32C3
+  C3CrashDiagnostics::clear();
+#endif
   pendingPanicReport = 0;
   panicCaptureMarker = 0;
   panicMessage[0] = '\0';
@@ -468,6 +485,9 @@ std::string getPanicInfo(bool full) {
       info += "\nMCAUSE: 0x" + toHex(panicRiscvRegisters.mcause);
       info += "\nMTVAL (fault address/value): 0x" + toHex(panicRiscvRegisters.mtval);
       info += "\nMSTATUS: 0x" + toHex(panicRiscvRegisters.mstatus);
+#if CONFIG_IDF_TARGET_ESP32C3
+      C3CrashDiagnostics::append(info, panicRiscvRegisters.mepc, panicRiscvRegisters.mcause, panicRiscvRegisters.mtval);
+#endif
     }
 #endif
 #if CONFIG_IDF_TARGET_ARCH_XTENSA

@@ -9,6 +9,9 @@
 
 #include <cassert>
 
+#if CONFIG_IDF_TARGET_ESP32C3
+#include "C3CrashDiagnostics.h"
+#endif
 #include "HalGPIO.h"
 
 #if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4_PLUS
@@ -145,7 +148,14 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 
   if (!locked && enabled && !isLowPower) {
     logPowerTransition(true);
-    if (!setCpuFrequencyMhz(LOW_POWER_FREQ)) {
+#if CONFIG_IDF_TARGET_ESP32C3
+    C3CrashDiagnostics::clockChangeStarted(normalFreq, LOW_POWER_FREQ);
+#endif
+    const bool changed = setCpuFrequencyMhz(LOW_POWER_FREQ);
+#if CONFIG_IDF_TARGET_ESP32C3
+    C3CrashDiagnostics::clockChangeFinished(changed);
+#endif
+    if (!changed) {
       LOG_DBG("PWR", "Failed to set CPU frequency = %d MHz", LOW_POWER_FREQ);
       if (modeMutex != nullptr) {
         xSemaphoreGive(modeMutex);
@@ -156,7 +166,14 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 
   } else if ((!enabled || locked) && isLowPower) {
     logPowerTransition(false);
-    if (!setCpuFrequencyMhz(normalFreq)) {
+#if CONFIG_IDF_TARGET_ESP32C3
+    C3CrashDiagnostics::clockChangeStarted(LOW_POWER_FREQ, normalFreq);
+#endif
+    const bool changed = setCpuFrequencyMhz(normalFreq);
+#if CONFIG_IDF_TARGET_ESP32C3
+    C3CrashDiagnostics::clockChangeFinished(changed);
+#endif
+    if (!changed) {
       LOG_DBG("PWR", "Failed to set CPU frequency = %d MHz", normalFreq);
       if (modeMutex != nullptr) {
         xSemaphoreGive(modeMutex);

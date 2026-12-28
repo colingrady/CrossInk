@@ -50,6 +50,7 @@
 - On EEGO A4, start powering the display while drawing a page, prepare upcoming EPUB text pages at all three Text Darkness levels, and tune single-tone text darkness on the panel.
 - Reduce SD card reads when laying out text with streamed TrueType fonts.
 - Give the bottom buttons more room below the covers in Cover Grid on Picco and X4 Pro. New Picco calibrations also leave more room at the top and keep text clear of the rounded bottom corners.
+- Include CPU clock-transition details, additional registers, and instruction readback in ESP32-C3 crash reports (#1073).
 
 ### Fixed
 
