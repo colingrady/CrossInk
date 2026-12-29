@@ -403,7 +403,7 @@ Rect FrontlightPanelActivity::panelHeaderRect() const {
   auto header = UITheme::getHeaderRect(renderer, 0);
   const int statusBottom = UITheme::getTopStatusBarY(renderer) + ReaderStatusBarConfig::TOP_TEXT_INSET +
                            UITheme::getDisplayStatusBarTextHeight(renderer);
-  header.height = std::max(0, statusBottom - header.y) + device_ui::pixels(4);
+  header.height = std::max(0, statusBottom - header.y) + device_ui::pixels(10);
   return header;
 }
 
@@ -645,15 +645,22 @@ void FrontlightPanelActivity::buildPanelScreen(UiApp::ScreenType& screen) {
 
 void FrontlightPanelActivity::drawHeader() {
   const Rect header = panelHeaderRect();
+  const int headerBottom = header.y + header.height;
+  if (!context.activeReaderBook) {
+    const int width = renderer.getScreenWidth();
+    renderer.fillRect(0, header.y, width, header.height, false);
+    GUI.drawDisplayStatusBar(renderer, header.y);
+    renderer.drawLine(0, headerBottom - 1, width - 1, headerBottom - 1);
+    return;
+  }
+
   // The drawer uses the Display status bar even when opened from a reader.
   GUI.drawHeader(renderer, header, "", nullptr, false);
-  const int headerBottom = header.y + header.height;
-  const bool showBookTitle = !context.showReaderDetails && context.activeReaderBook && !context.bookTitle.empty();
-  if (showBookTitle) {
+  const Rect homeButton = homeButtonRect();
+  if (!context.showReaderDetails && !context.bookTitle.empty()) {
     const int titleFontId = renderer.filenameFontId(UI_10_FONT_ID);
     const int titleY = headerBottom - HEADER_CONTENT_BOTTOM_GAP - renderer.getLineHeight(titleFontId);
     const auto tokens = uiThemeTokens(uiTarget);
-    const Rect homeButton = homeButtonRect();
     const int titleX = header.x + tokens.headerSidePadding;
     const int titleRight = homeButton.x - tokens.spaceSm;
     const int titleWidth = std::max(0, titleRight - titleX);
@@ -662,15 +669,12 @@ void FrontlightPanelActivity::drawHeader() {
     renderer.drawText(titleFontId, titleX, titleY, visibleTitle.c_str(), true, EpdFontFamily::BOLD);
   }
 
-  if (context.activeReaderBook) {
-    const Rect button = homeButtonRect();
-    const int iconSpace = std::min(button.width, button.height - HEADER_CONTENT_BOTTOM_GAP);
-    const auto& home = uiLucideIcon(icon_home_24, iconSpace);
-    uiTarget.bitmap(fui::Rect{static_cast<int16_t>(button.x + (button.width - home.w) / 2),
-                              static_cast<int16_t>(headerBottom - HEADER_CONTENT_BOTTOM_GAP - home.h),
-                              static_cast<int16_t>(home.w), static_cast<int16_t>(home.h)},
-                    fui::bitmapFromIcon(home), fui::BitmapMode::Center);
-  }
+  const int iconSpace = std::min(homeButton.width, homeButton.height - HEADER_CONTENT_BOTTOM_GAP);
+  const auto& home = uiLucideIcon(icon_home_24, iconSpace);
+  uiTarget.bitmap(fui::Rect{static_cast<int16_t>(homeButton.x + (homeButton.width - home.w) / 2),
+                            static_cast<int16_t>(headerBottom - HEADER_CONTENT_BOTTOM_GAP - home.h),
+                            static_cast<int16_t>(home.w), static_cast<int16_t>(home.h)},
+                  fui::bitmapFromIcon(home), fui::BitmapMode::Center);
 }
 
 bool FrontlightPanelActivity::showsBookProgress() const {
