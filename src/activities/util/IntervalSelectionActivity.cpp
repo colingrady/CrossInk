@@ -12,6 +12,7 @@
 
 #include "CrossPointSettings.h"
 #include "SdCardFontSystem.h"
+#include "components/DeviceUiScale.h"
 #include "components/SliderValue.h"
 #include "components/TouchActionButtons.h"
 #include "components/TouchHeaderBackButton.h"
@@ -677,18 +678,20 @@ void IntervalSelectionActivity::render(RenderLock&&) {
       };
       auto drawChevron = [&](const Rect& rect, const bool pointsRight, const bool doubleChevron) {
         const int centreY = rect.y + rect.height / 2;
-        const int halfHeight = 12;
-        const int firstX = rect.x + (doubleChevron ? 13 : 20);
-        const int spacing = 14;
+        constexpr int halfHeight = device_ui::pixels(12);
+        constexpr int spacing = device_ui::pixels(14);
+        constexpr int stroke = device_ui::pixels(2);
+        const int width = halfHeight + (doubleChevron ? spacing : 0) + stroke;
+        const int firstX = rect.x + (rect.width - width) / 2 - 1;
         const int chevronCount = doubleChevron ? 2 : 1;
         for (int i = 0; i < chevronCount; ++i) {
           const int x = firstX + i * spacing;
           if (pointsRight) {
-            renderer.drawLine(x, centreY - halfHeight, x + 12, centreY, 2, true);
-            renderer.drawLine(x + 12, centreY, x, centreY + halfHeight, 2, true);
+            renderer.drawLine(x, centreY - halfHeight, x + halfHeight, centreY, stroke, true);
+            renderer.drawLine(x + halfHeight, centreY, x, centreY + halfHeight, stroke, true);
           } else {
-            renderer.drawLine(x + 12, centreY - halfHeight, x, centreY, 2, true);
-            renderer.drawLine(x, centreY, x + 12, centreY + halfHeight, 2, true);
+            renderer.drawLine(x + halfHeight, centreY - halfHeight, x, centreY, stroke, true);
+            renderer.drawLine(x, centreY, x + halfHeight, centreY + halfHeight, stroke, true);
           }
         }
       };

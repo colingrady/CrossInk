@@ -1822,6 +1822,8 @@ struct ReaderDrawerLayoutSmokeTest {
 
   template <typename Capture>
   static bool verifySettingsBackZones(RenderLock& lock, const Capture& capture) {
+    static_assert(uiLucideIcon(icon_cloud_upload_32).w == uiLucideIcon(icon_back_32).w);
+    static_assert(uiLucideIcon(icon_cloud_upload_32, 47).w == 32);
     const auto savedOrientation = renderer.getOrientation();
     const auto savedInsets = renderer.getViewableInsets();
     const auto savedTheme = SETTINGS.uiTheme;
@@ -1954,8 +1956,36 @@ struct ReaderDrawerLayoutSmokeTest {
               verifyScreen(screen, "about");
             }
             renderer.clearScreen();
+            auto& registry = TouchRegistry::getInstance();
+            const bool wasEnabled = registry.isEnabled();
+            registry.setEnabled(true);
+            registry.beginFrame();
             renderGlobalStatsPage(renderer, &mappedInputManager, tr(STR_READING_STATS), GlobalReadingStats{}, true,
-                                  false);
+                                  false, nullptr, true);
+            registry.publish();
+            // Check the actual upload ink, including its alignment and hit target.
+            const auto lane = TouchHeaderBackButton::navigationLayout(renderer, header).iconRect;
+            const auto& upload = uiLucideIcon(icon_cloud_upload_32);
+            const int iconX = header.x + header.width - lane.width + (lane.width - upload.w) / 2;
+            const int iconY =
+                std::min(header.y + header.height - upload.h,
+                         lane.y + (lane.height - upload.h) / 2 + TouchHeaderBackButton::TITLE_VERTICAL_OFFSET);
+            int target = -1;
+            bool uploadOk = registry.hitTest(iconX + upload.w / 2, iconY + upload.h / 2, TouchRegistry::Item, target) &&
+                            target == BookStatsTouchTarget::SyncAll;
+            for (int y = 0; y < upload.h; ++y) {
+              for (int x = 0; x < upload.w; ++x) {
+                const bool ink = !(upload.bits[y * ((upload.w + 7) / 8) + x / 8] & (0x80 >> (x % 8)));
+                if (ink && !renderer.isPixelBlack(iconX + x, iconY + y)) uploadOk = false;
+              }
+            }
+            registry.clear();
+            registry.setEnabled(wasEnabled);
+            if (!uploadOk) {
+              LOG_ERR("SMOKE", "Stats upload icon or target failed: theme=%u orientation=%u scale=%u status=%u", theme,
+                      orientation, scale, statusSize);
+              valid = false;
+            }
             if (arrowBand() != expectedArrowBand) {
               LOG_ERR("SMOKE", "Reading Stats header shifted: theme=%u orientation=%u scale=%u status=%u", theme,
                       orientation, scale, statusSize);
@@ -2879,7 +2909,10 @@ struct StatusBarFeatureSmokeTest {
     SETTINGS.topReaderStatusBar.hidden = false;
     SETTINGS.bottomReaderStatusBar.hidden = false;
     reader.render(std::move(lock));
-    reader.currentPage = std::min(4, reader.totalPages - 1);
+    // TXT estimates the page count before idle indexing has built these offsets.
+    reader.extendIndex(4);
+    if (reader.pageOffsets.size() < 5) return false;
+    reader.currentPage = 4;
     const auto originalOffset = reader.pageOffsets[reader.currentPage];
     for (const unsigned mask : {0, 1, 3, 2, 0, 3, 0}) {
       const auto offset = originalOffset;
@@ -2899,7 +2932,12 @@ struct StatusBarFeatureSmokeTest {
     if (!reopened->load()) return false;
     TxtReaderActivity second(renderer, mappedInputManager, std::move(reopened), 1);
     second.render(std::move(lock));
-    if (second.currentPage != reader.currentPage || second.pageOffsets != reader.pageOffsets) return false;
+    // Compare complete indexes, not prefixes that can stop at different pages.
+    reader.extendIndex(1200);
+    second.extendIndex(1200);
+    if (reader.indexing || second.indexing || second.currentPage != reader.currentPage ||
+        second.pageOffsets != reader.pageOffsets)
+      return false;
 
     // A page turn starts a new anchor; changing bars while the book is closed
     // restores the saved content offset rather than a now-obsolete page number.

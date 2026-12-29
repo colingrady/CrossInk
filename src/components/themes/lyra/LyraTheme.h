@@ -102,8 +102,8 @@ class LyraTheme : public BaseTheme {
   static HomeLayout homeLayout(const GfxRenderer& renderer, int width, int height);
 
   // Component drawing methods
-  void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label,
-                     const char* rightLabel = nullptr) const override;
+  void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel = nullptr,
+                     int trailingReserve = 0) const override;
   void drawTabBar(const GfxRenderer& renderer, Rect rect, const std::vector<TabInfo>& tabs,
                   bool selected) const override;
   bool tabIndexFromPoint(const GfxRenderer& renderer, Rect rect, const std::vector<TabInfo>& tabs, int x, int y,

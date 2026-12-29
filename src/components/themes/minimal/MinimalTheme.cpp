@@ -23,6 +23,7 @@
 #include "activities/reader/BookReadingStats.h"
 #include "activities/reader/GlobalReadingStats.h"
 #include "activities/reader/ReadingStatsUtils.h"
+#include "components/LegacyUiIcon.h"
 #include "components/TouchRegistry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
@@ -83,8 +84,8 @@ constexpr int kMenuSelectionTriangleInset = 30;
 constexpr int kProgressBlockGap = device_ui::pixels(8);
 constexpr int kProgressBarGap = device_ui::pixels(4);
 constexpr int kProgressLabelGap = device_ui::pixels(5);
-constexpr int kStatsFooterReaderIconSize = 24;
-constexpr int kStatsFooterStreakIconSize = 24;
+constexpr int kStatsFooterReaderIconSize = device_ui::pixels(24);
+constexpr int kStatsFooterStreakIconSize = device_ui::pixels(24);
 constexpr int kStatsFooterSideInset = device_ui::pixels(48);
 int homeButtonHintSelection = -1;
 
@@ -123,19 +124,19 @@ const char* readerTypeLabel(const GlobalReadingStats& globalStats) {
 const uint8_t* readerTypeIcon(const GlobalReadingStats& globalStats) {
   ReadingTimeBucket bucket = ReadingTimeBucket::Night;
   if (!dominantReaderTypeBucket(globalStats, bucket)) {
-    return Book24Icon;
+    return legacyUiIcon<24, Book24Icon>();
   }
 
   switch (bucket) {
     case ReadingTimeBucket::Morning:
-      return MorningReaderIcon;
+      return legacyUiIcon<24, MorningReaderIcon>();
     case ReadingTimeBucket::Afternoon:
-      return AfternoonReaderIcon;
+      return legacyUiIcon<24, AfternoonReaderIcon>();
     case ReadingTimeBucket::Evening:
-      return EveningReaderIcon;
+      return legacyUiIcon<24, EveningReaderIcon>();
     case ReadingTimeBucket::Night:
     default:
-      return NightReaderIcon;
+      return legacyUiIcon<24, NightReaderIcon>();
   }
 }
 
@@ -211,8 +212,8 @@ void drawStatsOverlay(const GfxRenderer& renderer, const GlobalReadingStats& glo
 
   const int streakRegionTop = coverRect.y + coverRect.height + progressBlockHeight(renderer);
   const int streakRegionBottom = safe.y + safe.height;
-  drawCenteredStatsRow(renderer, StreakIcon, kStatsFooterStreakIconSize, streakBuf, streakRegionTop, streakRegionBottom,
-                       inverted);
+  drawCenteredStatsRow(renderer, legacyUiIcon<24, StreakIcon>(), kStatsFooterStreakIconSize, streakBuf, streakRegionTop,
+                       streakRegionBottom, inverted);
 }
 
 Rect coverRectForScreen(const GfxRenderer& renderer, Rect content, const bool statsSleep = false) {
@@ -330,9 +331,9 @@ void drawMissingBookCover(const GfxRenderer& renderer, const Rect& coverRect, co
   const int dividerY = placeholderRect.y + placeholderRect.height / 3;
   renderer.drawLine(placeholderRect.x, dividerY, placeholderRect.x + placeholderRect.width - 1, dividerY, true);
 
-  constexpr int iconSize = 32;
-  drawLucideIcon(renderer, icon_book_open_32, placeholderRect.x + (placeholderRect.width - iconSize) / 2,
-                 placeholderRect.y + (placeholderRect.height / 3 - iconSize) / 2);
+  const auto& icon = uiLucideIcon(icon_book_open_32, std::min(placeholderRect.width, placeholderRect.height / 3));
+  drawLucideIcon(renderer, icon, placeholderRect.x + (placeholderRect.width - icon.w) / 2,
+                 placeholderRect.y + (placeholderRect.height / 3 - icon.h) / 2);
 
   constexpr int textPadding = 16;
   constexpr int textVerticalPadding = 22;
@@ -588,7 +589,7 @@ void MinimalTheme::drawCompactFileBrowserList(const GfxRenderer& renderer, Rect 
     const freeink::Icon* iconBitmap = iconForName(rowIcon(i), kFileBrowserIconAssetSize);
     if (iconBitmap != nullptr) {
       const int iconY = centeredRowY(itemY, rowHeight, kFileBrowserIconSize);
-      drawLucideUiIcon(renderer, *iconBitmap, iconX, iconY);
+      drawLucideUiIcon(renderer, uiLucideIcon(*iconBitmap), iconX, iconY);
     }
 
     const int maxTitleLines = folderRow || !allowTwoLineTitles ? 1 : 2;

@@ -9,9 +9,7 @@
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
-#include "components/icons/listIcons.h"
-#include "components/icons/readingStatsIcons.h"
-#include "components/icons/syncIcons.h"
+#include "components/UiIconScale.h"
 #include "fontIds.h"
 #include "network/ReadingSyncUpload.h"
 
@@ -238,15 +236,15 @@ void NetworkModeSelectionActivity::buildListScreen(UiApp::ScreenType& screen) {
     item.label = I18N.get(entry.label);
     item.subtitle = I18N.get(entry.description);
     if (entry.mode == NetworkMode::USB_DRIVE) {
-      item.icon = fui::bitmapFromIcon(icon_usb_32);
+      item.icon = fui::bitmapFromIcon(uiLucideIcon(icon_usb_32));
     } else if (entry.mode == NetworkMode::NEARBY_BOOK_RECEIVE) {
-      item.icon = fui::bitmapFromIcon(icon_chevrons_left_right_ellipsis_32);
+      item.icon = fui::bitmapFromIcon(uiLucideIcon(icon_chevrons_left_right_ellipsis_32));
     } else if (entry.mode == NetworkMode::NEARBY_STATS_SYNC || entry.mode == NetworkMode::SYNC_READING_STATS) {
-      item.icon = fui::bitmapFromIcon(icon_reading_stats_32);
+      item.icon = fui::bitmapFromIcon(uiLucideIcon(icon_reading_stats_32));
     } else if (entry.mode == NetworkMode::SYNC_BOOKS) {
-      item.icon = fui::bitmapFromIcon(icon_cloud_upload_32);
+      item.icon = fui::bitmapFromIcon(uiLucideIcon(icon_cloud_upload_32));
     } else if (entry.mode == NetworkMode::SYNC_CLIPPINGS) {
-      item.icon = fui::bitmapFromIcon(icon_blockquote_32);
+      item.icon = fui::bitmapFromIcon(uiLucideIcon(icon_blockquote_32));
     } else {
       item.icon = listIconFor(entry.icon, 32);  // subtitle rows carry the larger icon
     }

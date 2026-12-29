@@ -44,7 +44,7 @@ void drawCompact(GfxRenderer& renderer, const char* title, bool readerContext = 
 // A trailing header action mirrors the back button: same lane and touch target,
 // on the right edge of the back button's row.
 extern const int TRAILING_ACTION_RESERVE;
-void drawTrailingIcon(GfxRenderer& renderer, const Rect& header, const freeink::Icon& icon,
+void drawTrailingIcon(const GfxRenderer& renderer, const Rect& header, const freeink::Icon& icon,
                       int verticalOffset = TITLE_VERTICAL_OFFSET);
 Rect trailingTouchRect(const Rect& header);
 

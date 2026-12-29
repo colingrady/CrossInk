@@ -27,6 +27,7 @@
 #include "activities/reader/BookStatsTracking.h"
 #include "activities/reader/GlobalReadingStats.h"
 #include "activities/reader/ReadingStatsUtils.h"
+#include "components/LegacyUiIcon.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -64,7 +65,7 @@ constexpr int kTitleTopGap = device_ui::pixels(28);
 constexpr int kTitleChapterGap = device_ui::pixels(8);
 constexpr int kBookTitleMaxLines = 2;
 constexpr int kBookChapterMaxLines = 2;
-constexpr int kFooterIconSize = 24;
+constexpr int kFooterIconSize = device_ui::pixels(24);
 constexpr int kFooterIconTextGap = device_ui::pixels(18);
 constexpr int kFooterBottomGap = device_ui::pixels(57);
 constexpr int kFooterPairGap = device_ui::pixels(12);
@@ -222,8 +223,8 @@ void drawMissingBookCover(const GfxRenderer& renderer, const Rect& coverRect, co
                            Color::White);
   renderer.drawRoundedRect(coverRect.x, coverRect.y, coverRect.width, coverRect.height, 1, kCoverCornerRadius, true);
 
-  constexpr int iconSize = 32;
-  drawLucideIcon(renderer, icon_book_open_32, coverRect.x + (coverRect.width - iconSize) / 2, coverRect.y + 36);
+  const auto& icon = uiLucideIcon(icon_book_open_32, coverRect.width);
+  drawLucideIcon(renderer, icon, coverRect.x + (coverRect.width - icon.w) / 2, coverRect.y + 52 - icon.h / 2);
 
   constexpr int textPadding = 14;
   const int textW = coverRect.width - textPadding * 2;
@@ -552,24 +553,24 @@ const char* readerTypeLabel(const GlobalReadingStats* globalStats) {
 
 const uint8_t* readerTypeIcon(const GlobalReadingStats* globalStats) {
   if (globalStats == nullptr) {
-    return Book24Icon;
+    return legacyUiIcon<24, Book24Icon>();
   }
 
   ReadingTimeBucket bucket = ReadingTimeBucket::Night;
   if (!dominantReaderTypeBucket(*globalStats, bucket)) {
-    return Book24Icon;
+    return legacyUiIcon<24, Book24Icon>();
   }
 
   switch (bucket) {
     case ReadingTimeBucket::Morning:
-      return MorningReaderIcon;
+      return legacyUiIcon<24, MorningReaderIcon>();
     case ReadingTimeBucket::Afternoon:
-      return AfternoonReaderIcon;
+      return legacyUiIcon<24, AfternoonReaderIcon>();
     case ReadingTimeBucket::Evening:
-      return EveningReaderIcon;
+      return legacyUiIcon<24, EveningReaderIcon>();
     case ReadingTimeBucket::Night:
     default:
-      return NightReaderIcon;
+      return legacyUiIcon<24, NightReaderIcon>();
   }
 }
 
@@ -689,7 +690,7 @@ void drawFooterStats(const GfxRenderer& renderer, const Rect& footer, const Glob
   formatStreakStat(globalStats, streakBuf, sizeof(streakBuf));
 
   const int leftTextW = halfW - kFooterPairGap - kFooterIconSize - kFooterIconTextGap;
-  drawIconLabel(renderer, StreakIcon, footer.x, centerY, streakBuf, leftTextW, inverted);
+  drawIconLabel(renderer, legacyUiIcon<24, StreakIcon>(), footer.x, centerY, streakBuf, leftTextW, inverted);
 
   const char* readerLabel = readerTypeLabel(globalStats);
   const int rightX = footer.x + footer.width;

@@ -1,6 +1,7 @@
 #include "ClockOffsetActivity.h"
 
 #include <FreeInkUICore.h>
+#include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <I18n.h>
@@ -12,7 +13,7 @@
 #include "MappedInputManager.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
-#include "components/icons/listIcons.h"
+#include "components/UiIconScale.h"
 #include "fontIds.h"
 
 namespace {
@@ -319,7 +320,7 @@ void ClockOffsetActivity::render(RenderLock&&) {
     auto drawTouchButton = [&](const Rect& rect, const freeink::Icon& icon) {
       renderer.fillRectDither(rect.x, rect.y, rect.width, rect.height, Color::White);
       renderer.drawRect(rect.x, rect.y, rect.width, rect.height, true);
-      const freeink::ui::BitmapRef bitmap{icon.bits, icon.w, icon.h, freeink::ui::BitmapFormat::Mask1, true};
+      const auto bitmap = freeink::ui::bitmapFromIcon(uiLucideIcon(icon, std::min(rect.width, rect.height) - 4));
       freeink::ui::forEachBitmapPixel(
           freeink::ui::Rect{static_cast<int16_t>(rect.x), static_cast<int16_t>(rect.y),
                             static_cast<int16_t>(rect.width), static_cast<int16_t>(rect.height)},

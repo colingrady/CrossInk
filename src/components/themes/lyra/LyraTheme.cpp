@@ -119,9 +119,10 @@ const freeink::Icon* LyraTheme::iconForName(UIIcon icon, uint32_t size) {
   return nullptr;
 }
 
-void LyraTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel) const {
+void LyraTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel,
+                              const int trailingReserve) const {
   int currentX = rect.x + LyraMetrics::values.contentSidePadding;
-  int rightSpace = LyraMetrics::values.contentSidePadding;
+  int rightSpace = LyraMetrics::values.contentSidePadding + trailingReserve;
   if (rightLabel) {
     auto truncatedRightLabel =
         renderer.truncatedText(SMALL_FONT_ID, rightLabel, maxListValueWidth, EpdFontFamily::REGULAR);
@@ -348,9 +349,9 @@ void LyraTheme::drawListWithMetrics(const GfxRenderer& renderer, Rect rect, int 
         const int iconY = rowSubtitle != nullptr ? itemY + device_ui::pixels(16)
                                                  : centeredRowY(itemY, currentRowHeight, device_ui::pixels(iconSize));
         if (invertSelectedRows && selectedRow) {
-          drawLucideUiIcon(renderer, *iconBitmap, iconX, iconY, false);
+          drawLucideUiIcon(renderer, uiLucideIcon(*iconBitmap), iconX, iconY, false);
         } else {
-          drawLucideUiIcon(renderer, *iconBitmap, iconX, iconY);
+          drawLucideUiIcon(renderer, uiLucideIcon(*iconBitmap), iconX, iconY);
         }
       }
     }

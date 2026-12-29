@@ -38,6 +38,7 @@
 #include "RecentBooksStore.h"
 #include "SleepCoverAssets.h"
 #include "activities/reader/ReaderUtils.h"
+#include "components/LegacyUiIcon.h"
 #include "components/UITheme.h"
 #include "components/themes/dashboard/DashboardTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
@@ -104,10 +105,8 @@ void hideOverlayBatteryStrip(const GfxRenderer& renderer) {
 
   // Reserve the full left-side status indicator lane used by bookmark + battery.
   // This keeps chapter/progress text readable while removing the battery glance target.
-  static constexpr int bookmarkReserveWidth = 13;  // bookmark width + gap from BaseTheme::drawReaderStatusBar()
-  static constexpr int batteryPercentSpacing = 4;  // matches BaseTheme::batteryPercentSpacing
-  const int clearWidth = bookmarkReserveWidth + (showBatteryIcon ? metrics.batteryWidth : 0) +
-                         (showBatteryPercentage ? (showBatteryIcon ? batteryPercentSpacing : 0) +
+  const int clearWidth = BaseTheme::bookmarkReserveWidth + (showBatteryIcon ? metrics.batteryWidth : 0) +
+                         (showBatteryPercentage ? (showBatteryIcon ? BaseTheme::batteryPercentSpacing : 0) +
                                                       renderer.getTextWidth(UITheme::getReaderStatusBarFontId(), "100%")
                                                 : 0);
   const int clearHeight =
@@ -1145,11 +1144,12 @@ void SleepActivity::renderDashboardSleepScreen() const {
 
 void SleepActivity::renderLastScreenSleepScreen() const {
   const auto safe = UITheme::getInstance().getScreenSafeArea(renderer);
+  constexpr int size = device_ui::pixels(MOONICON_WIDTH);
+  const auto* moon = legacyUiIcon<MOONICON_WIDTH, MoonIcon>();
   if (ReaderUtils::readerDarkModeEnabled()) {
-    renderer.drawImageInverted(MoonIcon, safe.x, safe.y + safe.height - MOONICON_HEIGHT, MOONICON_WIDTH,
-                               MOONICON_HEIGHT);
+    renderer.drawImageInverted(moon, safe.x, safe.y + safe.height - size, size, size);
   } else {
-    renderer.drawImage(MoonIcon, safe.x, safe.y + safe.height - MOONICON_HEIGHT, MOONICON_WIDTH, MOONICON_HEIGHT);
+    renderer.drawImage(moon, safe.x, safe.y + safe.height - size, size, size);
   }
   drawIndexingLabel();
   // Normally only the moon differs from the displayed frame, so a differential FAST

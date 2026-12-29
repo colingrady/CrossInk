@@ -1,0 +1,4 @@
+# python3 scripts/generate_icons.py --library lucide --sizes 24,36 --manifest src/components/icons/keyboardLayoutIcons.manifest --out src/components/icons/keyboardLayoutIcons.h
+# clang-format -i the output.
+arrow-big-up = arrow-big-up
+globe = globe

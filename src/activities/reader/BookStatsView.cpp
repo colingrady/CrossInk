@@ -1,6 +1,7 @@
 #include "BookStatsView.h"
 
 #include <FreeInkUICore.h>
+#include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <I18n.h>
@@ -17,8 +18,7 @@
 #include "components/TouchHeaderBackButton.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
-#include "components/icons/listIcons.h"
-#include "components/icons/syncIcons.h"
+#include "components/UiIconScale.h"
 #include "fontIds.h"
 
 namespace {
@@ -592,7 +592,7 @@ void drawDateAdjustButton(const GfxRenderer& renderer, const int x, const int y,
                           const freeink::Icon& icon, const int touchTarget) {
   TouchRegistry::getInstance().add(Rect(x, y, size, size), touchTarget, TouchRegistry::Item);
   renderer.drawRect(x, y, size, size, true);
-  const freeink::ui::BitmapRef bitmap{icon.bits, icon.w, icon.h, freeink::ui::BitmapFormat::Mask1, true};
+  const auto bitmap = freeink::ui::bitmapFromIcon(uiLucideIcon(icon, size - 4));
   freeink::ui::forEachBitmapPixel(
       freeink::ui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(size),
                         static_cast<int16_t>(size)},

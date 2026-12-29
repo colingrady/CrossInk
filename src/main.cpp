@@ -132,7 +132,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "activities/settings/OtaUpdateActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
-#include "components/icons/tablerFilledIcons.h"
+#include "components/UiIconScale.h"
 #include "fontIds.h"
 #include "network/UsbSerialFileTransfer.h"
 #ifndef SIMULATOR
@@ -192,9 +192,9 @@ static bool wakePowerReleasePending = false;
 namespace {
 
 struct QuickLockBadgeBackdrop {
-  static constexpr int SIZE = 40;
-  // A 40 px square can straddle at most six 1-bit framebuffer bytes per row.
-  static constexpr size_t MAX_BYTES = 6 * SIZE;
+  static constexpr int SIZE = device_ui::pixels(40);
+  // Include the worst-case seven-bit offset into the first byte.
+  static constexpr size_t MAX_BYTES = ((SIZE + 7 + 7) / 8) * SIZE;
 
   std::array<uint8_t, MAX_BYTES> pixels{};
   int x = 0;
@@ -670,10 +670,10 @@ void notifyQuickLockChanged() {
     quickLockBadgeBackdrop.save(renderer, x, y);
     renderer.fillRect(x, y, QuickLockBadgeBackdrop::SIZE, QuickLockBadgeBackdrop::SIZE, background);
     freeink::ui::GfxRendererTarget target(renderer);
-    target.bitmap(freeink::ui::Rect{x + (QuickLockBadgeBackdrop::SIZE - icon_tabler_lock_28.w) / 2,
-                                    y + (QuickLockBadgeBackdrop::SIZE - icon_tabler_lock_28.h) / 2,
-                                    icon_tabler_lock_28.w, icon_tabler_lock_28.h},
-                  freeink::ui::bitmapFromIcon(icon_tabler_lock_28), freeink::ui::BitmapMode::Center,
+    const auto& lockIcon = uiLucideIcon(icon_tabler_lock_28);
+    target.bitmap(freeink::ui::Rect{x + (QuickLockBadgeBackdrop::SIZE - lockIcon.w) / 2,
+                                    y + (QuickLockBadgeBackdrop::SIZE - lockIcon.h) / 2, lockIcon.w, lockIcon.h},
+                  freeink::ui::bitmapFromIcon(lockIcon), freeink::ui::BitmapMode::Center,
                   freeink::ui::Paint::solid(foreground ? freeink::ui::Color::Black : freeink::ui::Color::White));
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   } else {

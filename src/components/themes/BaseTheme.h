@@ -357,7 +357,7 @@ class BaseTheme {
   virtual void drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle = nullptr,
                           bool readerContext = false, bool showStatus = true, bool filenameTitle = false) const;
   virtual void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label,
-                             const char* rightLabel = nullptr) const;
+                             const char* rightLabel = nullptr, int trailingReserve = 0) const;
   virtual void drawTabBar(const GfxRenderer& renderer, Rect rect, const std::vector<TabInfo>& tabs,
                           bool selected) const;
   virtual bool tabIndexFromPoint(const GfxRenderer& renderer, Rect rect, const std::vector<TabInfo>& tabs, int x, int y,
@@ -399,6 +399,10 @@ class BaseTheme {
   virtual int compactFileBrowserRowHeight(const GfxRenderer&) const { return BaseMetrics::values.listRowHeight; }
   virtual void drawCarouselBorder(GfxRenderer& renderer, Rect coverRect, const std::vector<RecentBook>& recentBooks,
                                   int centerIdx, bool inCarouselRow) const {}
+
+  static constexpr int statusBookmarkWidth = device_ui::pixels(ReaderStatusBarConfig::BOOKMARK_WIDTH);
+  static constexpr int statusBookmarkHeight = device_ui::pixels(ReaderStatusBarConfig::BOOKMARK_HEIGHT);
+  static constexpr int bookmarkReserveWidth = statusBookmarkWidth + device_ui::pixels(4);
 
   // Shared constants and helpers for battery drawing (used by all themes)
   static constexpr int batteryPercentSpacing = 4;

@@ -171,7 +171,11 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
         // Render empty cover
         renderer.fillRect(tileX + (tileWidth - coverWidth) / 2, imgY + (RoundedRaffMetrics::values.homeCoverHeight / 3),
                           coverWidth, 2 * RoundedRaffMetrics::values.homeCoverHeight / 3, true);
-        drawLucideIcon(renderer, icon_book_open_32, tileX + (tileWidth - coverWidth) / 2 + 24, imgY + 24);
+        const int bandHeight = RoundedRaffMetrics::values.homeCoverHeight / 3;
+        const auto& icon = uiLucideIcon(icon_book_open_32, std::min(coverWidth, bandHeight));
+        drawLucideIcon(renderer, icon,
+                       tileX + (tileWidth - coverWidth) / 2 + (device_ui::scaled ? (coverWidth - icon.w) / 2 : 24),
+                       imgY + (device_ui::scaled ? (bandHeight - icon.h) / 2 : 24));
         renderer.maskRoundedRectOutsideCorners(tileX + (tileWidth - coverWidth) / 2, imgY, coverWidth,
                                                RoundedRaffMetrics::values.homeCoverHeight, kCoverRadius,
                                                Color::LightGray);

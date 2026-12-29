@@ -2,6 +2,7 @@
 
 #include <FreeInkApp.h>
 #include <FreeInkUIGfxRenderer.h>
+#include <FreeInkUIIcon.h>
 #include <I18n.h>
 
 #include <algorithm>
@@ -10,10 +11,30 @@
 
 #include "AppCapabilities.h"
 #include "components/UIThemeTokens.h"
+#include "components/UiIconScale.h"
 #include "fontIds.h"
-#if CROSSINK_APP_METALIO_GESTURE_GUIDE
-#include "components/icons/listIcons.h"
-#endif
+
+inline freeink::ui::BitmapRef swipeActionIcon(const StrId nameId) {
+  namespace fui = freeink::ui;
+  switch (nameId) {
+    case StrId::STR_LEFT_EDGE_UP:
+    case StrId::STR_RIGHT_EDGE_UP:
+      return fui::bitmapFromIcon(uiLucideIcon(icon_arrow_up_24));
+    case StrId::STR_LEFT_EDGE_DOWN:
+    case StrId::STR_RIGHT_EDGE_DOWN:
+      return fui::bitmapFromIcon(uiLucideIcon(icon_arrow_down_24));
+    case StrId::STR_TWO_FINGER_SWIPE_UP:
+      return fui::bitmapFromIcon(uiLucideIcon(icon_arrows_up_24));
+    case StrId::STR_TWO_FINGER_SWIPE_DOWN:
+      return fui::bitmapFromIcon(uiLucideIcon(icon_arrows_down_24));
+    case StrId::STR_TWO_FINGER_SWIPE_LEFT:
+      return fui::bitmapFromIcon(uiLucideIcon(icon_arrows_left_24));
+    case StrId::STR_TWO_FINGER_SWIPE_RIGHT:
+      return fui::bitmapFromIcon(uiLucideIcon(icon_arrows_right_24));
+    default:
+      return {};
+  }
+}
 
 // Reserve space for the wrapped note above the list without creating a focusable row.
 // The same UTF-8-aware layout runs both the measurement and the actual paint.
@@ -175,7 +196,7 @@ void drawMetalioGestureContinuation(Screen& screen, freeink::ui::ListProps props
   namespace fui = freeink::ui;
   fui::ListItem more;
   more.label = tr(STR_MORE);
-  more.icon = fui::bitmapFromIcon(icon_chevron_down_24);
+  more.icon = fui::bitmapFromIcon(uiLucideIcon(icon_chevron_down_24));
   more.bold = true;
   more.actionValue = static_cast<int16_t>(props.count);
   items.push_back(more);

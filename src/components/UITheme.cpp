@@ -380,7 +380,8 @@ int UITheme::getReaderStatusBarHeight(const ReaderStatusBarPosition position, co
       config.progressBar != CrossPointSettings::HIDE_PROGRESS
           ? device_ui::pixels((config.progressBarThickness + 1) * 2) + metrics.progressBarMarginTop
           : 0;
-  return readerStatusBarTotalHeight(position, hasText, progressSpace, getReaderStatusBarTextHeight(renderer));
+  return readerStatusBarTotalHeight(position, hasText, progressSpace, getReaderStatusBarTextHeight(renderer),
+                                    BaseTheme::statusBookmarkHeight);
 }
 
 int UITheme::getProgressBarHeight() { return getReaderProgressBarHeight(ReaderStatusBarPosition::Bottom); }

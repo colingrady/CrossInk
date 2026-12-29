@@ -17,7 +17,7 @@
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
-#include "components/icons/keyboardIcons.h"
+#include "components/UiIconScale.h"
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -481,7 +481,8 @@ void EpubReaderPercentSelectionActivity::buildKeypadScreen(UiApp::ScreenType& sc
   // Backspace stays outside the familiar 1-9/0/./OK grid and can be tapped or focused.
   screen.target().text(readoutRow, line, readout);
   fui::ButtonProps backspaceBtn;
-  backspaceBtn.icon = fui::bitmapFromIcon(icon_backspace_28);
+  backspaceBtn.icon =
+      fui::bitmapFromIcon(uiLucideIcon(icon_backspace_28, std::min(iconRect.width - 8, iconRect.height - 4)));
   backspaceBtn.action = ACTION_KEYPAD_BACKSPACE;
   backspaceBtn.inputMask = mappedInput.hasTouch() ? fui::InputTouch : fui::InputNone;
   backspaceBtn.state = keypadBackspaceFocused ? fui::StateSelected : fui::StateNormal;

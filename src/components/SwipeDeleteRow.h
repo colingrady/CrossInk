@@ -4,7 +4,7 @@
 #include <FreeInkUIIcon.h>
 
 #include "MappedInputManager.h"
-#include "components/icons/listIcons.h"
+#include "components/UiIconScale.h"
 
 // App policy for the SDK's reusable reveal control. Call under RenderLock,
 // including routing: a gesture must refer to the rows currently on screen.
@@ -52,7 +52,7 @@ class SwipeDeleteRow {
     freeink::ui::ListRevealAction result;
     result.index = static_cast<int16_t>(index);
     result.action = action;
-    result.icon = freeink::ui::bitmapFromIcon(icon_trash_2_24);
+    result.icon = freeink::ui::bitmapFromIcon(uiLucideIcon(icon_trash_2_24));
     result.width = 64;
     return result;
   }

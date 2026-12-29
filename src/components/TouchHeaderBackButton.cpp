@@ -182,7 +182,7 @@ void drawCompact(GfxRenderer& renderer, const char* title, const bool readerCont
 
 const int TRAILING_ACTION_RESERVE = actionSize + titleGap;
 
-void drawTrailingIcon(GfxRenderer& renderer, const Rect& header, const freeink::Icon& standard,
+void drawTrailingIcon(const GfxRenderer& renderer, const Rect& header, const freeink::Icon& standard,
                       const int verticalOffset) {
   Layout back = navigationLayout(renderer, header);
   back.iconRect.y += effectiveVerticalOffset(back, header, verticalOffset);

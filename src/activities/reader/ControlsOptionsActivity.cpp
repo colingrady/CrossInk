@@ -43,27 +43,6 @@ uint8_t enumRawValueForDisplayIndex(const SettingInfo& setting, uint8_t displayI
   return setting.enumRawValues[displayIndex];
 }
 
-fui::BitmapRef swipeActionIcon(const StrId nameId) {
-  switch (nameId) {
-    case StrId::STR_LEFT_EDGE_UP:
-    case StrId::STR_RIGHT_EDGE_UP:
-      return fui::bitmapFromIcon(icon_arrow_up_24);
-    case StrId::STR_LEFT_EDGE_DOWN:
-    case StrId::STR_RIGHT_EDGE_DOWN:
-      return fui::bitmapFromIcon(icon_arrow_down_24);
-    case StrId::STR_TWO_FINGER_SWIPE_UP:
-      return fui::bitmapFromIcon(icon_arrows_up_24);
-    case StrId::STR_TWO_FINGER_SWIPE_DOWN:
-      return fui::bitmapFromIcon(icon_arrows_down_24);
-    case StrId::STR_TWO_FINGER_SWIPE_LEFT:
-      return fui::bitmapFromIcon(icon_arrows_left_24);
-    case StrId::STR_TWO_FINGER_SWIPE_RIGHT:
-      return fui::bitmapFromIcon(icon_arrows_right_24);
-    default:
-      return {};
-  }
-}
-
 bool isTwoFingerSwipeSetting(const uint8_t CrossPointSettings::* const valuePtr) {
   return valuePtr == &CrossPointSettings::twoFingerSwipeUp || valuePtr == &CrossPointSettings::twoFingerSwipeDown ||
          valuePtr == &CrossPointSettings::twoFingerSwipeLeft || valuePtr == &CrossPointSettings::twoFingerSwipeRight;

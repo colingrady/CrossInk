@@ -8,11 +8,10 @@ class GfxRenderer;
 // Themed FreeInkUI screen builders for SD-plugin catalogs.
 
 // Draw the unified themed header (status band, title, rule, and a back button
-// on touch boards) and reserve the button-hint band below the content. A
-// trailing icon (e.g. search) becomes a header button.
+// on touch boards) and reserve the button-hint band below the content. An
+// optional action enables the search button.
 void catalogScreenHeader(UiAppHost<24, 6>::Screen& screen, const GfxRenderer& renderer, const MappedInputManager& input,
                          freeink::ui::GfxRendererTarget& target, const char* title,
-                         const freeink::ui::BitmapRef& trailingIcon = {},
                          freeink::ui::ActionId trailingAction = freeink::ui::NO_ACTION);
 
 // One line of a centered message block; bold marks a heading line.

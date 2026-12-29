@@ -49,6 +49,9 @@ jobs:
         with:
           cache-scope: cppcheck
 
+      - name: Check firmware icon sizes
+        run: python3 test/scripts/test_ui_icon_scale.py
+
       - name: Run cppcheck
         # Use the same pinned analyzer locally and in CI. Newer ESP32 bundles
         # may select a version that needs libpcre3 on Ubuntu.

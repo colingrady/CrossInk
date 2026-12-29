@@ -19,6 +19,7 @@
 #include "LyraCarouselVerticalLayout.h"
 #include "RecentBooksStore.h"
 #include "activities/reader/BookReadingStats.h"
+#include "components/LegacyUiIcon.h"
 #include "components/TouchRegistry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
@@ -463,21 +464,24 @@ void LyraCarouselTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect,
     constexpr int kFallbackTitlePadX = 14;
     constexpr int kFallbackTitlePadBottom = 14;
     constexpr int kFallbackIconGap = 10;
-    const int iconX = outRect.x + outRect.width / 2 - 16;
+    constexpr int denseSize = device_ui::pixels(32);
     const int iconY = outRect.y + outRect.height / 3 + 14;
-    renderer.drawIcon(CoverIcon, iconX, iconY, 32, 32);
+    const int lineHeight =
+        renderer.getLineHeight(renderer.filenameFontId(device_ui::compactChromeFontId(UI_10_FONT_ID)));
+    const int iconRoom = outRect.y + outRect.height - kFallbackTitlePadBottom - lineHeight - kFallbackIconGap - iconY;
+    const int iconSize = device_ui::scaled && std::min(outRect.width, iconRoom) >= denseSize ? denseSize : 32;
+    const int iconX = outRect.x + (outRect.width - iconSize) / 2;
+    renderer.drawIconInverted(iconSize == 32 ? CoverIcon : legacyUiIcon<32, CoverIcon>(), iconX, iconY, iconSize);
 
     const int fallbackTitleX = outRect.x + kFallbackTitlePadX;
-    const int fallbackTitleY = iconY + 32 + kFallbackIconGap;
+    const int fallbackTitleY = iconY + iconSize + kFallbackIconGap;
     const int fallbackTitleW = outRect.width - kFallbackTitlePadX * 2;
     const int fallbackTitleH = outRect.y + outRect.height - kFallbackTitlePadBottom - fallbackTitleY;
-    const int fallbackLineHeight =
-        renderer.getLineHeight(renderer.filenameFontId(device_ui::compactChromeFontId(UI_10_FONT_ID)));
-    const int maxFallbackLines = std::clamp(fallbackTitleH / std::max(1, fallbackLineHeight), 1, 4);
+    const int maxFallbackLines = std::clamp(fallbackTitleH / std::max(1, lineHeight), 1, 4);
     const auto fallbackTitleLines =
         renderer.wrappedText(renderer.filenameFontId(device_ui::compactChromeFontId(UI_10_FONT_ID)), book.title.c_str(),
                              fallbackTitleW, maxFallbackLines, EpdFontFamily::BOLD);
-    const int fallbackBlockH = fallbackLineHeight * static_cast<int>(fallbackTitleLines.size());
+    const int fallbackBlockH = lineHeight * static_cast<int>(fallbackTitleLines.size());
     int fallbackLineY = fallbackTitleY + std::max(0, (fallbackTitleH - fallbackBlockH) / 2);
     for (const auto& line : fallbackTitleLines) {
       const int lineW = renderer.getTextWidth(renderer.filenameFontId(device_ui::compactChromeFontId(UI_10_FONT_ID)),
@@ -485,7 +489,7 @@ void LyraCarouselTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect,
       renderer.drawText(renderer.filenameFontId(device_ui::compactChromeFontId(UI_10_FONT_ID)),
                         fallbackTitleX + (fallbackTitleW - lineW) / 2, fallbackLineY, line.c_str(), false,
                         EpdFontFamily::BOLD);
-      fallbackLineY += fallbackLineHeight;
+      fallbackLineY += lineHeight;
     }
     return false;
   };

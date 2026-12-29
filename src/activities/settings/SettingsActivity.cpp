@@ -68,7 +68,7 @@
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
-#include "components/icons/frontlightHeaderIcons.h"
+#include "components/UiIconScale.h"
 #include "fontIds.h"
 #include "util/DictionaryRegistry.h"
 #include "util/FrontlightSchedule.h"
@@ -322,33 +322,12 @@ std::string formatSettingValue(const SettingInfo& setting) {
   return std::to_string(SETTINGS.*(setting.valuePtr));
 }
 
-fui::BitmapRef swipeActionIcon(const StrId nameId) {
-  switch (nameId) {
-    case StrId::STR_LEFT_EDGE_UP:
-    case StrId::STR_RIGHT_EDGE_UP:
-      return fui::bitmapFromIcon(icon_arrow_up_24);
-    case StrId::STR_LEFT_EDGE_DOWN:
-    case StrId::STR_RIGHT_EDGE_DOWN:
-      return fui::bitmapFromIcon(icon_arrow_down_24);
-    case StrId::STR_TWO_FINGER_SWIPE_UP:
-      return fui::bitmapFromIcon(icon_arrows_up_24);
-    case StrId::STR_TWO_FINGER_SWIPE_DOWN:
-      return fui::bitmapFromIcon(icon_arrows_down_24);
-    case StrId::STR_TWO_FINGER_SWIPE_LEFT:
-      return fui::bitmapFromIcon(icon_arrows_left_24);
-    case StrId::STR_TWO_FINGER_SWIPE_RIGHT:
-      return fui::bitmapFromIcon(icon_arrows_right_24);
-    default:
-      return {};
-  }
-}
-
 fui::BitmapRef frontlightScheduleEndpointIcon(const SettingInfo& setting) {
   if (setting.value16Ptr == &CrossPointSettings::frontlightScheduleStart) {
-    return fui::bitmapFromIcon(icon_lightbulb_28);
+    return fui::bitmapFromIcon(uiLucideIcon(icon_lightbulb_28));
   }
   if (setting.value16Ptr == &CrossPointSettings::frontlightScheduleEnd) {
-    return fui::bitmapFromIcon(icon_lightbulb_off_28);
+    return fui::bitmapFromIcon(uiLucideIcon(icon_lightbulb_off_28));
   }
   return {};
 }

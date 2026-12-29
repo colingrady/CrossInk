@@ -1243,7 +1243,7 @@ void EpubReaderDrawerActivity::buildRows(UiApp::ScreenType& screen) {
       if (useCompactFont) ReaderSliderHints::bindFont(uiTarget);
     } else {
       const fui::Rect rowBounds{screen.body().x, screen.body().y, screen.body().width, rowHeight};
-      screen.settingRow(props, buttonDevice ? rowHeight : 0);
+      screen.settingRow<device_ui::densityPercent>(props, buttonDevice ? rowHeight : 0);
       if (!props.enabled) {
         // This renderer predates the SDK's gray-text API. A transparent white
         // checker mask dims only the row's existing ink, with no extra buffer.

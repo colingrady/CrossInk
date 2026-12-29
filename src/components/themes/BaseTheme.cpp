@@ -440,11 +440,12 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   if (showStatus) drawDisplayStatusBar(renderer, rect.y);
 }
 
-void BaseTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel) const {
+void BaseTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel,
+                              const int trailingReserve) const {
   constexpr int maxListValueWidth = 200;
 
   int currentX = rect.x + BaseMetrics::values.contentSidePadding;
-  int rightSpace = BaseMetrics::values.contentSidePadding;
+  int rightSpace = BaseMetrics::values.contentSidePadding + trailingReserve;
   if (rightLabel) {
     auto truncatedRightLabel =
         renderer.truncatedText(SMALL_FONT_ID, rightLabel, maxListValueWidth, EpdFontFamily::REGULAR);
@@ -848,7 +849,8 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
   const bool hasText = config.hasTextItems(clockAvailable) || (!top && content.autoTurnLabel != nullptr);
   const int progressSpace = progressHeight > 0 ? progressHeight + metrics.progressBarMarginTop : 0;
   const int textHeight = hasText ? textLaneHeight : 0;
-  const int totalHeight = readerStatusBarTotalHeight(position, hasText, progressSpace, textLaneHeight);
+  const int totalHeight =
+      readerStatusBarTotalHeight(position, hasText, progressSpace, textLaneHeight, statusBookmarkHeight);
   if (totalHeight <= 0) return;
 
   int marginTop, marginRight, marginBottom, marginLeft;
@@ -888,9 +890,8 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
   if (progressHeight > 0 && content.showProgress) {
     const float percent =
         config.progressBar == CrossPointSettings::BOOK_PROGRESS ? content.bookProgress : chapterProgress;
-    const int bookmarkOffset = !top && !hasText && content.bookmarked
-                                   ? metrics.statusBarHorizontalMargin + 1 + ReaderStatusBarConfig::BOOKMARK_WIDTH + 4
-                                   : 0;
+    const int bookmarkOffset =
+        !top && !hasText && content.bookmarked ? metrics.statusBarHorizontalMargin + 1 + bookmarkReserveWidth : 0;
     const int barWidth = std::max(0, screenWidth - marginLeft - marginRight - bookmarkOffset);
     const int filled = static_cast<int>(barWidth * std::clamp(percent, 0.0f, 100.0f) / 100.0f);
     const int barY = top ? edgeY : edgeY + totalHeight - progressHeight;
@@ -898,15 +899,14 @@ void BaseTheme::drawReaderStatusBar(const GfxRenderer& renderer, const ReaderSta
   }
   int bookmarkReserve = 0;
   if (!top && content.bookmarked) {
-    constexpr int bookmarkWidth = ReaderStatusBarConfig::BOOKMARK_WIDTH;
-    constexpr int bookmarkHeight = ReaderStatusBarConfig::BOOKMARK_HEIGHT;
-    const int bookmarkY = hasText ? iconY + (metrics.batteryHeight - bookmarkHeight) / 2 : edgeY;
+    const int bookmarkY = hasText ? iconY + (metrics.batteryHeight - statusBookmarkHeight) / 2 : edgeY;
     const int bookmarkX = marginLeft + metrics.statusBarHorizontalMargin + 1;
-    renderer.fillRect(bookmarkX, bookmarkY, bookmarkWidth, bookmarkHeight, foregroundBlack);
-    const int notchX[3] = {bookmarkX, bookmarkX + bookmarkWidth, bookmarkX + bookmarkWidth / 2};
-    const int notchY[3] = {bookmarkY + bookmarkHeight, bookmarkY + bookmarkHeight, bookmarkY + bookmarkHeight - 5};
+    renderer.fillRect(bookmarkX, bookmarkY, statusBookmarkWidth, statusBookmarkHeight, foregroundBlack);
+    const int notchX[3] = {bookmarkX, bookmarkX + statusBookmarkWidth, bookmarkX + statusBookmarkWidth / 2};
+    const int notchY[3] = {bookmarkY + statusBookmarkHeight, bookmarkY + statusBookmarkHeight,
+                           bookmarkY + statusBookmarkHeight - device_ui::pixels(5)};
     renderer.fillPolygon(notchX, notchY, 3, content.darkMode);
-    bookmarkReserve = bookmarkWidth + 4;
+    bookmarkReserve = bookmarkReserveWidth;
   }
   if (!hasText) return;
 

@@ -15,6 +15,7 @@
 #include "MappedInputManager.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
+#include "components/UiIconScale.h"
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -1130,16 +1131,13 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   const int calibratedBottom = safeArea.y + safeArea.height;
   props.bottomHitOverflow = static_cast<int16_t>(std::max(0, calibratedBottom - keysRect.bottom()));
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS || defined(SIMULATOR_DEVICE_METALIO_EINK4_PLUS)
-  // The pinned SDK uses a property. Newer SDKs select BlackFill at compile time.
-  const auto drawWithBlackFlash = [&](auto& keyProps) {
-    if constexpr (requires { keyProps.flashStyle; }) {
-      keyProps.flashStyle = decltype(keyProps.flashStyle)::BlackFill;
-      fui::keyboard(frame, keysRect, keyProps);
-    } else {
-      fui::keyboard(frame, keysRect, keyProps, std::true_type{});
-    }
+  const auto keyIcon = [](fui::KeyKind kind) {
+    const auto& icon = kind == fui::KeyKind::Delete ? icon_backspace_28
+                       : kind == fui::KeyKind::Lang ? icon_globe_24
+                                                    : icon_arrow_big_up_24;
+    return fui::bitmapFromIcon(uiLucideIcon(icon));
   };
-  drawWithBlackFlash(props);
+  fui::keyboard(frame, keysRect, props, std::true_type{}, keyIcon);
 #else
   fui::keyboard(frame, keysRect, props);
 #endif

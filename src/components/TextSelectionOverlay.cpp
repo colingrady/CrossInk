@@ -1,4 +1,5 @@
 #include "TextSelectionOverlay.h"
+
 #if CROSSINK_APP_CAP_TOUCH
 #include <FreeInkUIGfxRenderer.h>
 #include <FreeInkUIIcon.h>
@@ -10,7 +11,7 @@
 
 #include "UIScale.h"
 #include "UITheme.h"
-#include "icons/selectionIcons.h"
+#include "components/UiIconScale.h"
 
 namespace TextSelectionOverlay {
 namespace fui = freeink::ui;
@@ -23,7 +24,7 @@ constexpr int kBarMinHeight = 56;
 constexpr int kBarPaddingY = 10;
 constexpr int kSegmentMinWidth = 116;
 constexpr int kSegmentPaddingX = 16;
-constexpr int kIconSize = 24;
+
 constexpr int kIconGap = 8;
 constexpr int kBorderWidth = 2;
 constexpr int kRadius = 4;
@@ -41,7 +42,7 @@ const char* label(int index) {
 }
 
 const freeink::Icon& icon(int index) {
-  return index == lookupAction ? icon_selection_lookup_24 : icon_selection_clip_24;
+  return uiLucideIcon(index == lookupAction ? icon_selection_lookup_24 : icon_selection_clip_24);
 }
 
 Rect makeRect(int x, int y, int width, int height) {
@@ -126,7 +127,7 @@ void placeActions(const GfxRenderer& renderer, Layout& layout, Rect firstWord, R
   for (int i = 0; i < actionCount; ++i) {
     if (!visible[i]) continue;
     const int labelWidth = renderer.getTextWidth(font, label(i), EpdFontFamily::BOLD);
-    widths[i] = std::max(kSegmentMinWidth, kSegmentPaddingX * 2 + kIconSize + kIconGap + labelWidth);
+    widths[i] = std::max(kSegmentMinWidth, kSegmentPaddingX * 2 + icon(i).w + kIconGap + labelWidth);
     total += widths[i];
   }
   // Long translations shrink the segments evenly and wrap to two lines.

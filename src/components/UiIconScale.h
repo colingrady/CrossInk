@@ -1,22 +1,32 @@
 #pragma once
 
 #include "components/DeviceUiScale.h"
+#include "components/icons/denseFrontlightHeaderIcons.h"
 #include "components/icons/denseKeyboardIcons.h"
 #include "components/icons/denseLibraryIcons.h"
 #include "components/icons/denseListIcons.h"
 #include "components/icons/denseReadingStatsIcons.h"
+#include "components/icons/denseTablerIcons.h"
 #include "components/icons/denseTouchHeaderIcons.h"
+#include "components/icons/denseTouchscreenStateIcons.h"
+#include "components/icons/frontlightHeaderIcons.h"
 #include "components/icons/keyboardIcons.h"
+#include "components/icons/keyboardLayoutIcons.h"
 #include "components/icons/libraryIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/readingStatsIcons.h"
+#include "components/icons/selectionIcons.h"
+#include "components/icons/syncIcons.h"
+#include "components/icons/tablerFilledIcons.h"
+#include "components/icons/tablerIcons.h"
 #include "components/icons/touchHeaderIcons.h"
+#include "components/icons/touchscreenStateIcons.h"
 
 // Select the native mask, not a resampled 1-bit bitmap. maxSide is the
 // actual room inside a widget (after padding), not its hit area.
 // On legacy panels the original assets are unchanged and the dense masks
 // are never referenced by firmware.
-inline const freeink::Icon& uiLucideIcon(const freeink::Icon& standard, const int maxSide = 32767) {
+inline constexpr const freeink::Icon& uiLucideIcon(const freeink::Icon& standard, const int maxSide = 32767) {
   if constexpr (device_ui::scaled) {
 #define DENSE_ICON(name, base, dense)                                                                                 \
   if (&standard == &icon_##name##_##base && maxSide >= dense && 2 * (device_ui::pixels(base) - base) >= dense - base) \
@@ -98,11 +108,24 @@ inline const freeink::Icon& uiLucideIcon(const freeink::Icon& standard, const in
     DENSE_ICON(back, 32, 48);
     DENSE_ICON(close, 32, 48);
     DENSE_ICON(backspace, 28, 42);
+    DENSE_ICON(arrow_big_up, 24, 36);
+    DENSE_ICON(globe, 24, 36);
     DENSE_ICON(reading_stats, 32, 48);
     DENSE_ICON(arrow_down_wide_narrow, 32, 48);
     DENSE_ICON(arrow_up_narrow_wide, 32, 48);
     DENSE_ICON(refresh_cw, 32, 48);
     DENSE_ICON(ellipsis_vertical, 32, 48);
+    DENSE_ICON(cloud_upload, 32, 48);
+    DENSE_ICON(blockquote, 32, 48);
+    DENSE_ICON(selection_lookup, 24, 36);
+    DENSE_ICON(selection_clip, 24, 36);
+    DENSE_ICON(tabler_lock, 28, 42);
+    DENSE_ICON(lightbulb, 28, 42);
+    DENSE_ICON(lightbulb_off, 28, 42);
+    DENSE_ICON(reading_stats, 24, 36);
+    DENSE_ICON(tabler_moon_filled, 24, 36);
+    DENSE_ICON(device_tablet, 24, 36);
+    DENSE_ICON(device_tablet_off, 24, 36);
 #undef DENSE_ICON
   }
   return standard;

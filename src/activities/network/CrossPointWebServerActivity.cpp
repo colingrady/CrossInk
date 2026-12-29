@@ -21,6 +21,7 @@
 #include "activities/network/CalibreConnectActivity.h"
 #include "activities/network/StatsUploadActivity.h"
 #include "components/CompactHeader.h"
+#include "components/DeviceUiScale.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -36,6 +37,10 @@ constexpr uint8_t AP_CHANNEL = 1;
 constexpr uint8_t AP_MAX_CONNECTIONS = 4;
 constexpr int QR_CODE_WIDTH = 198;
 constexpr int QR_CODE_HEIGHT = 198;
+constexpr int BAR_COUNT = 4;
+constexpr int BAR_WIDTH = device_ui::pixels(4);
+constexpr int BAR_GAP = device_ui::pixels(2);
+constexpr int WIFI_ICON_WIDTH = BAR_COUNT * BAR_WIDTH + (BAR_COUNT - 1) * BAR_GAP;
 
 // DNS server for captive portal (redirects all DNS queries to our IP)
 DNSServer* dnsServer = nullptr;
@@ -564,11 +569,10 @@ void CrossPointWebServerActivity::renderServerRunning() const {
 
   renderHeader();
   const int subHeaderTop = TouchHeaderBackButton::compactContentTop(renderer, mappedInput);
-  GUI.drawSubHeader(renderer, Rect{safe.x, subHeaderTop, pageWidth, metrics.tabBarHeight}, connectedSSID.c_str());
-
-  if (!isApMode) {
-    renderWifiIndicator(subHeaderTop);
-  }
+  const int signalReserve = isApMode ? 0 : WIFI_ICON_WIDTH + device_ui::pixels(8);
+  GUI.drawSubHeader(renderer, Rect{safe.x, subHeaderTop, pageWidth, metrics.tabBarHeight}, connectedSSID.c_str(),
+                    nullptr, signalReserve);
+  if (!isApMode) renderWifiIndicator(subHeaderTop);
 
   int startY = subHeaderTop + metrics.tabBarHeight + metrics.verticalSpacing * 2;
   int height10 = renderer.getLineHeight(UI_10_FONT_ID);
@@ -637,15 +641,11 @@ void CrossPointWebServerActivity::renderServerRunning() const {
 }
 
 void CrossPointWebServerActivity::renderWifiIndicator(int subHeaderTop) const {
-  constexpr int BAR_COUNT = 4;
-  constexpr int BAR_WIDTH = 4;
-  constexpr int BAR_GAP = 2;
-  constexpr int ICON_HEIGHT = 14;
+  constexpr int ICON_HEIGHT = device_ui::pixels(14);
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const int iconWidth = BAR_COUNT * BAR_WIDTH + (BAR_COUNT - 1) * BAR_GAP;
   const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
   const int iconRight = safe.x + safe.width - metrics.contentSidePadding;
-  const int iconLeft = iconRight - iconWidth;
+  const int iconLeft = iconRight - WIFI_ICON_WIDTH;
   const int iconBottom = subHeaderTop + metrics.tabBarHeight - metrics.verticalSpacing;
 
   const bool wifiUp = (WiFi.status() == WL_CONNECTED) && (consecutiveDisconnects == 0);
@@ -664,7 +664,7 @@ void CrossPointWebServerActivity::renderWifiIndicator(int subHeaderTop) const {
     const int xSize = ICON_HEIGHT;
     const int x0 = iconRight - xSize;
     const int y0 = iconBottom - xSize;
-    renderer.drawLine(x0, y0, x0 + xSize, y0 + xSize, 2, true);
-    renderer.drawLine(x0, y0 + xSize, x0 + xSize, y0, 2, true);
+    renderer.drawLine(x0, y0, x0 + xSize, y0 + xSize, device_ui::pixels(2), true);
+    renderer.drawLine(x0, y0 + xSize, x0 + xSize, y0, device_ui::pixels(2), true);
   }
 }

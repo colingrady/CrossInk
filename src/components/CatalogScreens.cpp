@@ -10,11 +10,12 @@
 
 #include "TouchHeaderBackButton.h"
 #include "UITheme.h"
+#include "components/UiIconScale.h"
 
 namespace fui = freeink::ui;
 
 void catalogScreenHeader(UiAppHost<24, 6>::Screen& screen, const GfxRenderer& renderer, const MappedInputManager& input,
-                         freeink::ui::GfxRendererTarget& target, const char* title, const fui::BitmapRef& trailingIcon,
+                         freeink::ui::GfxRendererTarget& target, const char* title,
                          const fui::ActionId trailingAction) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   screen.takeBottom(static_cast<int16_t>(metrics.buttonHintsHeight));
@@ -34,17 +35,13 @@ void catalogScreenHeader(UiAppHost<24, 6>::Screen& screen, const GfxRenderer& re
                            static_cast<int16_t>(layout.iconRect.y), static_cast<int16_t>(layout.iconRect.width),
                            static_cast<int16_t>(layout.iconRect.height)};
       screen.button(button, rect);
-      const int16_t x = rect.x + (rect.width - TouchHeaderBackButton::ICON_SIZE) / 2;
-      const int16_t y = layout.iconRect.y + TouchHeaderBackButton::TITLE_VERTICAL_OFFSET +
-                        (rect.height - TouchHeaderBackButton::ICON_SIZE) / 2;
-      screen.target().bitmap(fui::Rect{x, y, TouchHeaderBackButton::ICON_SIZE, TouchHeaderBackButton::ICON_SIZE},
-                             trailingIcon, fui::BitmapMode::Center, fui::Paint::solid(fui::Color::Black));
+      TouchHeaderBackButton::drawTrailingIcon(renderer, headerRect, icon_search_32);
     }
   } else {
     fui::HeaderProps header;
     header.title = title;
     header.borderEdges = fui::EdgeBottom;
-    header.trailingIcon = trailingIcon;
+    if (trailingAction != fui::NO_ACTION) header.trailingIcon = fui::bitmapFromIcon(uiLucideIcon(icon_search_32));
     header.trailingAction = trailingAction;
     screen.header(header);
   }

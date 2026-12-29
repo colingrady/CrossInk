@@ -44,6 +44,7 @@
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "activities/home/RecentBookProgress.h"
+#include "components/LegacyUiIcon.h"
 #include "components/UITheme.h"
 #include "components/icons/cover.h"  // CoverIcon, the fallback-cover glyph
 #include "network/HttpDownloader.h"
@@ -549,10 +550,13 @@ static int packPlaceholderCover(uint8_t* out, uint32_t cap, int w, int h) {
   for (int x = 0; x < w; ++x) set(x, 0), set(x, h - 1);
   for (int y = 0; y < h; ++y) set(0, y), set(w - 1, y);  // border
   if (w >= 36 && top >= 36) {                            // book glyph, centred in the top band
-    const int ix = (w - 32) / 2, iy = (top - 32) / 2;
-    for (int row = 0; row < 32; ++row)
-      for (int col = 0; col < 32; ++col)
-        if (((CoverIcon[row * 4 + (col >> 3)] >> (7 - (col & 7))) & 1) == 0) set(ix + col, iy + row);  // bit0 = ink
+    constexpr int denseSize = device_ui::pixels(32);
+    const int size = std::min(w, top) >= denseSize + 4 ? denseSize : 32;
+    const auto* icon = size == 32 ? CoverIcon : legacyUiIcon<32, CoverIcon>();
+    const int ix = (w - size) / 2, iy = (top - size) / 2;
+    for (int row = 0; row < size; ++row)
+      for (int col = 0; col < size; ++col)
+        if ((icon[row * ((size + 7) / 8) + col / 8] & (0x80 >> (col % 8))) == 0) set(ix + col, iy + row);
   }
   return static_cast<int>(need);
 }

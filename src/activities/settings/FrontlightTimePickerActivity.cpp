@@ -12,7 +12,7 @@
 #include "MappedInputManager.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
-#include "components/icons/keyboardIcons.h"
+#include "components/UiIconScale.h"
 #include "fontIds.h"
 #include "util/FrontlightSchedule.h"
 
@@ -347,7 +347,7 @@ void FrontlightTimePickerActivity::render(RenderLock&&) {
     keyboardInteractions.beginPublishCycle();
     fui::Frame<48> frame(target, device, noInput, keyboardInteractions);
     fui::ButtonProps backspace;
-    backspace.icon = fui::bitmapFromIcon(icon_backspace_28);
+    backspace.icon = fui::bitmapFromIcon(uiLucideIcon(icon_backspace_28, kFieldHeight - 8));
     backspace.action = kKeyboardAction;
     backspace.value = kKeyboardBackspace;
     backspace.inputMask = static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress);

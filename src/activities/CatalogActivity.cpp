@@ -2,7 +2,6 @@
 
 #include <Arduino.h>
 #include <FontCacheManager.h>
-#include <FreeInkUIIcon.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
@@ -13,7 +12,6 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/CatalogScreens.h"
 #include "components/TouchHeaderBackButton.h"
-#include "components/icons/listIcons.h"
 
 void CatalogActivity::onEnter() {
   UiListActivity::onEnter();
@@ -242,9 +240,7 @@ void CatalogActivity::finishDownload(const HttpDownloader::DownloadError result)
 
 void CatalogActivity::screenHeader(UiScreen& screen, const char* title) {
   const bool search = state == State::BROWSING && hasSearch();
-  catalogScreenHeader(screen, renderer, mappedInput, target, title,
-                      search ? freeink::ui::bitmapFromIcon(icon_search_32) : freeink::ui::BitmapRef{},
-                      search ? ACTION_SEARCH : freeink::ui::NO_ACTION);
+  catalogScreenHeader(screen, renderer, mappedInput, target, title, search ? ACTION_SEARCH : freeink::ui::NO_ACTION);
 }
 
 void CatalogActivity::presentFrame() {

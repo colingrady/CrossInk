@@ -130,9 +130,10 @@ struct ReaderStatusBarsPayload {
 };
 
 constexpr int readerStatusBarTotalHeight(const ReaderStatusBarPosition position, const bool hasText,
-                                         const int progressSpace, const int textLaneHeight) {
+                                         const int progressSpace, const int textLaneHeight,
+                                         const int bookmarkHeight = ReaderStatusBarConfig::BOOKMARK_HEIGHT) {
   if (!hasText && progressSpace > 0 && position == ReaderStatusBarPosition::Bottom) {
-    return std::max(progressSpace, ReaderStatusBarConfig::BOOKMARK_HEIGHT);
+    return std::max(progressSpace, bookmarkHeight);
   }
   return (hasText
               ? textLaneHeight + (position == ReaderStatusBarPosition::Top ? ReaderStatusBarConfig::TOP_TEXT_INSET : 0)
