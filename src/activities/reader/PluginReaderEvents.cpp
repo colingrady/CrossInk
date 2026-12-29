@@ -2,17 +2,22 @@
 
 #include <Arduino.h>
 #include <KOReaderDocumentId.h>
-#include <TrustedTime.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 
 #include "../RenderLock.h"
+#include "util/PluginEventClock.h"
 #include "util/PluginEvents.h"
 void PluginReaderEvents::rendered(int progressBasisPoints) {
   renderedPage = true;
-  session.onRenderComplete(millis(), trustedtime::trustedNow(), progressBasisPoints);
+  // Do not add RTC bus reads to normal page turns with no session subscriber.
+  if (!pluginevents::anySubscriber(pluginevents::Event::ReaderSession)) {
+    session.reset();
+    return;
+  }
+  session.onRenderComplete(millis(), pluginevents::wallEpoch(), progressBasisPoints);
 }
 void PluginReaderEvents::pollWhenIdle(const std::string& book) {
   // opened belongs to the main task. Once emitted, avoid even a try-lock.
@@ -38,6 +43,12 @@ void PluginReaderEvents::exit(const std::string& book, int percentValue) {
 }
 void PluginReaderEvents::flush(const std::string& book) {
   if (!session.isEmitWorthy() || !pluginevents::anySubscriber(pluginevents::Event::ReaderSession)) {
+    session.reset();
+    return;
+  }
+
+  session.boundToWallClock(pluginevents::wallEpoch());
+  if (!session.isEmitWorthy()) {
     session.reset();
     return;
   }

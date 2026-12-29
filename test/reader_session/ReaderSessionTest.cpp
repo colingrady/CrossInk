@@ -97,6 +97,17 @@ TEST(ReaderSession, RequiresTenSecondsAndTrustedStart) {
   EXPECT_GT(session.endTime(), session.startTime());
 }
 
+TEST(ReaderSession, BackwardClockCorrectionPreservesDurationWithoutFutureEnd) {
+  ReaderSession session;
+  anchor(session, 1000, 5000, 1000);
+  turnAndRender(session, true, true, 13000, 5012, 1100);
+  session.boundToWallClock(1000);
+  EXPECT_EQ(session.startTime(), 988);
+  EXPECT_EQ(session.endTime(), 1000);
+  EXPECT_EQ(session.durationSeconds(), 12u);
+  EXPECT_TRUE(session.isEmitWorthy());
+}
+
 TEST(ReaderSession, ResetClearsSummaryAnchorAndPendingTurn) {
   ReaderSession session;
   anchor(session, 1000, 100, 1000);

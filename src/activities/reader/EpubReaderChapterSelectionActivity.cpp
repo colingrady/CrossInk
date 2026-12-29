@@ -62,7 +62,7 @@ void EpubReaderChapterSelectionActivity::buildOutline() {
     LOG_DBG("TOC", "Outline unavailable: %u bytes; retaining flat list", static_cast<unsigned>(bytes));
     return;
   }
-  const auto started = millis();
+  [[maybe_unused]] const auto started = millis();
   if (!epub->readTocLevels(levels, count) || !outline.finish(currentTocIndex)) {
     outline.clear();
     return;

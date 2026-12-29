@@ -1,5 +1,7 @@
+#include <HalClock.h>
 #include <HalStorage.h>
 #include <SecureHttpClient.h>
+#include <TrustedTime.h>
 #include <WiFi.h>
 #include <gtest/gtest.h>
 
@@ -29,7 +31,11 @@ std::string findPluginDir(const char*) { return {}; }
 namespace PluginEventOutbox {
 // Cases seed fixed outbox bytes to verify event IDs and order. Appends have
 // dedicated coverage in PluginEventOutboxTest.
-bool append(const char*, const char*, size_t) { return false; }
+std::string capturedEvent;
+bool append(const char*, const char* bytes, size_t size) {
+  capturedEvent.assign(bytes, size);
+  return true;
+}
 }  // namespace PluginEventOutbox
 
 namespace {
@@ -85,6 +91,20 @@ class PluginSleepBudget : public testing::Test {
     WIFI_STORE = {};
   }
 };
+
+TEST_F(PluginSleepBudget, EventTimestampUsesRtcRatherThanFutureSystemFloor) {
+  add("a", manifest, "");
+  pluginevents::refreshSubscriptions();
+  // RTC time is correct even when the system clock and expiry floor drift ahead.
+  trustedtime::testWall = 1798501800 + 4920;
+  pluginevents::emit(pluginevents::Event::ReaderExit, nullptr, 0);
+  EXPECT_NE(PluginEventOutbox::capturedEvent.find("\"ts\":1798501800"), std::string::npos);
+  halClock.available = false;
+  trustedtime::testWall = 0;
+  pluginevents::emit(pluginevents::Event::ReaderExit, nullptr, 0);
+  EXPECT_NE(PluginEventOutbox::capturedEvent.find("\"ts\":0"), std::string::npos);
+  halClock.available = true;
+}
 
 TEST_F(PluginSleepBudget, ReportsLowMemoryWithOrWithoutSession) {
   SecureHttpClient session;

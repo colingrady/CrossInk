@@ -422,8 +422,12 @@ imply a saved-network connection attempt, limited to 10 seconds, and a separate 
 
 Reader sessions count completed forward-page reading intervals (2–1800 seconds),
 emit after at least 10 active seconds, and exclude idle exit time. EPUB, TXT and XTC
-report progress on a 0–10000 scale. Timestamps use a persisted device clock floor;
-RTC adoption and network time synchronization prevent ordinary clock rollback.
+report progress on a 0–10000 scale. Event timestamps are UTC epoch seconds from
+the device RTC, or a synchronized system clock on readers without an RTC. If
+wall time is unavailable, event timestamps are zero and undated reading intervals
+are not included in session summaries. Measured session duration is monotonic,
+and a clock correction cannot move the compacted session end into the future.
+The persisted loan-expiry floor is separate from these timestamps.
 
 ## Protected books
 

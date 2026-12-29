@@ -30,6 +30,7 @@ static uint32_t esp_random() { return std::random_device{}(); }
 
 #include "CrossPointSettings.h"
 #include "PluginDrainBudget.h"
+#include "PluginEventClock.h"
 #include "PluginEventOutbox.h"
 #include "PluginHttp.h"
 #include "PluginLocations.h"
@@ -212,7 +213,7 @@ void emit(const Event e, const Var* vars, const size_t varCount) {
     snprintf(id, sizeof(id), "%08lx-%lu", static_cast<unsigned long>(bootNonce), static_cast<unsigned long>(++seq));
     doc["id"] = id;
     // Best-effort unix time: 0 when the clock was never set (no RTC, no NTP yet).
-    doc["ts"] = static_cast<long long>(trustedtime::trustedNow());
+    doc["ts"] = static_cast<long long>(wallEpoch());
     JsonObject varsObj = doc["vars"].to<JsonObject>();
     for (size_t i = 0; i < varCount; i++) {
       varsObj[vars[i].key] = vars[i].value;

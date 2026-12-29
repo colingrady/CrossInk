@@ -3,7 +3,7 @@
 
 #include "ReaderSession.h"
 
-// Reader callers serialize these small fields with RenderLock. Rendering only
+// Reader callers serialize these small fields with RenderLock. Rendering captures timestamps and
 // records scalars; the main loop and exit path perform SD writes.
 class PluginReaderEvents {
  public:
