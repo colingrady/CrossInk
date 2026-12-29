@@ -191,6 +191,9 @@ class ParsedText {
   BlockStyle& getBlockStyle() { return blockStyle; }
   size_t size() const { return words.size(); }
   bool isEmpty() const { return words.empty(); }
+  // The low six-bit link IDs in the remaining tokens survive word splitting.
+  // Only called when the parser has pending link metadata.
+  uint64_t bufferedLinkIds() const;
   bool isContinuation() const { return isContinuation_; }
   void setContinuation(bool continuation) { isContinuation_ = continuation; }
   bool layoutAndExtractLines(const GfxRenderer& renderer, int fontId, uint16_t viewportWidth,

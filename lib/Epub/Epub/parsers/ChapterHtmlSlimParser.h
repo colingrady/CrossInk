@@ -270,7 +270,7 @@ class ChapterHtmlSlimParser {
 
   struct BufferedTableCell {
     std::unique_ptr<ParsedText> text;
-    std::vector<std::pair<int, FootnoteEntry>> footnotes;
+    std::vector<FootnoteEntry> footnotes;
     uint32_t visibleTextOffset = 0;
     bool isHeader = false;
     uint8_t colSpan = 1;
@@ -362,7 +362,7 @@ class ChapterHtmlSlimParser {
   FootnoteEntry currentFootnote = {};
   uint8_t nextFootnoteLinkId = 1;
   int currentFootnoteLinkTextLen = 0;
-  std::vector<std::pair<int, FootnoteEntry>> pendingFootnotes;  // <wordIndex, entry>
+  std::vector<FootnoteEntry> pendingFootnotes;  // Link metadata retained until its buffered spans are consumed.
   int wordsExtractedInBlock = 0;
 
   struct PendingPublisherPageMarker {

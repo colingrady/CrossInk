@@ -1231,7 +1231,23 @@ bool ChapterHtmlSlimParser::layoutText(const bool includeLastLine) {
     if (currentPage && completedPageCount == capPage) fixedDropCapElements = currentPage->elements.size();
     currentPageNextY = static_cast<int16_t>(std::max(int(currentPageNextY), top + cap.lines * lineHeight));
   }
-  return currentTextBlock->layoutAndExtractLines(renderer, layoutFont, width, emitLine, includeLastLine);
+  if (!currentTextBlock->layoutAndExtractLines(renderer, layoutFont, width, emitLine, includeLastLine)) return false;
+
+  // Layout has removed only the tokens it emitted; hyphenated remainders
+  // keep their link IDs. Retire metadata only when no span is still buffered,
+  // not from the count of rendered (possibly split) words. Inline images
+  // carry their IDs separately, and are removed when their line is emitted.
+  if (!pendingFootnotes.empty()) {
+    uint64_t remaining = currentTextBlock->bufferedLinkIds();
+    for (const auto& image : pendingInlineImages) remaining |= uint64_t{1} << image.linkId;
+    pendingFootnotes.erase(std::remove_if(pendingFootnotes.begin(), pendingFootnotes.end(),
+                                          [remaining](const FootnoteEntry& entry) {
+                                            return entry.linkId == 0 ||
+                                                   (remaining & (uint64_t{1} << entry.linkId)) == 0;
+                                          }),
+                           pendingFootnotes.end());
+  }
+  return true;
 }
 
 namespace {
@@ -2267,8 +2283,7 @@ bool ChapterHtmlSlimParser::streamCurrentTableRow() {
       fallbackStreamingTableToParagraphs("cell layout failed");
       return !lowMemoryAbort;
     }
-    for (const auto& [wordIndex, footnote] : sourceCell.footnotes) {
-      (void)wordIndex;
+    for (const auto& footnote : sourceCell.footnotes) {
       rowFootnotes.push_back(footnote);
     }
     if (destCell.lines.size() > TableFragmentCell::MAX_SERIALIZED_LINES) {
@@ -2609,8 +2624,7 @@ void ChapterHtmlSlimParser::emitBufferedTableAsFragments(BufferedTable& table) {
         }
       }
 
-      for (const auto& [wordIndex, footnote] : sourceCell.footnotes) {
-        (void)wordIndex;
+      for (const auto& footnote : sourceCell.footnotes) {
         prepared.footnotes.push_back(footnote);
       }
 
@@ -5081,7 +5095,9 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     // Flush if style will change OR if we're closing a block/structural element
     const bool isInlineTag = !headerOrBlockTag && !tableStructuralTag &&
                              !matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS)) && self->depth != 1;
-    const bool shouldFlush = styleWillChange || headerOrBlockTag || matches(name, BOLD_TAGS, std::size(BOLD_TAGS)) ||
+    const bool closingLink = self->insideFootnoteLink && self->depth - 1 == self->footnoteLinkDepth;
+    const bool shouldFlush = closingLink || styleWillChange || headerOrBlockTag ||
+                             matches(name, BOLD_TAGS, std::size(BOLD_TAGS)) ||
                              matches(name, ITALIC_TAGS, std::size(ITALIC_TAGS)) ||
                              matches(name, UNDERLINE_TAGS, std::size(UNDERLINE_TAGS)) ||
                              matches(name, STRIKETHROUGH_TAGS, std::size(STRIKETHROUGH_TAGS)) || tableStructuralTag ||
@@ -5116,9 +5132,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       strncpy(entry.href, self->currentFootnote.href, sizeof(entry.href) - 1);
       entry.href[sizeof(entry.href) - 1] = '\0';
       entry.linkId = self->currentFootnote.linkId;
-      int wordIndex = self->wordsExtractedInBlock + self->dropCap.standalone +
-                      (self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0);
-      self->pendingFootnotes.push_back({wordIndex, entry});
+      self->pendingFootnotes.push_back(entry);
       if (self->pendingFootnotes.size() >= MAX_PENDING_FOOTNOTES_BEFORE_LAYOUT && self->tableDepth == 0) {
         if (self->partWordBufferIndex > 0) {
           self->flushPartWordBuffer();
@@ -6170,21 +6184,21 @@ void ChapterHtmlSlimParser::addLineToPage(std::shared_ptr<TextBlock> line, const
   // adds one compact entry; a long wrapped link can span lines or pages.
   const auto addLineLink = [&](const uint8_t linkId) {
     if (linkId == 0) return;
-    // Fragment layout can emit a linked line before </a> queues its final
-    // word index. The active link already has the href and display label.
+    // Fragment layout can emit a linked line before </a> queues its metadata.
+    // The active link already has the href and display label.
     if (insideFootnoteLink && linkId == currentFootnote.linkId) {
       currentPage->addFootnote(currentFootnote.number, currentFootnote.href, linkId);
       return;
     }
     const auto entry = std::find_if(pendingFootnotes.begin(), pendingFootnotes.end(),
-                                    [linkId](const auto& pending) { return pending.second.linkId == linkId; });
+                                    [linkId](const FootnoteEntry& pending) { return pending.linkId == linkId; });
     if (entry != pendingFootnotes.end()) {
-      currentPage->addFootnote(entry->second.number, entry->second.href, entry->second.linkId);
+      currentPage->addFootnote(entry->number, entry->href, entry->linkId);
     }
   };
   for (uint16_t i = 0; i < line->wordCount(); ++i) addLineLink(line->wordLinkId(i));
 
-  // Track cumulative words to retire links after laying out their final word.
+  // Track laid-out words for paragraph spacing and publisher page markers.
   const auto wordsOnLine = line->wordCount() + lineImages.size();
   wordsExtractedInBlock += wordsOnLine;
   wordsLaidOut += wordsOnLine;
@@ -6225,13 +6239,6 @@ void ChapterHtmlSlimParser::addLineToPage(std::shared_ptr<TextBlock> line, const
     addLineLink(it->linkId);
     pendingInlineImages.erase(it);
   }
-  auto footnoteIt = pendingFootnotes.begin();
-  while (footnoteIt != pendingFootnotes.end() && footnoteIt->first <= wordsExtractedInBlock) {
-    currentPage->addFootnote(footnoteIt->second.number, footnoteIt->second.href, footnoteIt->second.linkId);
-    ++footnoteIt;
-  }
-  pendingFootnotes.erase(pendingFootnotes.begin(), footnoteIt);
-
   markCurrentPageFromCurrentTextBlock();
   noteContent(currentPageNextY, currentPageNextY + lineHeight);
   currentPageNextY += lineHeight;
@@ -6296,15 +6303,6 @@ void ChapterHtmlSlimParser::makePages(const bool completeBlock, const bool addPa
     return;
   }
 
-  // Fallback: transfer any remaining pending footnotes to current page.
-  // Normally addLineToPage handles this via word-index tracking, but this catches
-  // edge cases where a footnote's word index equals the exact block size.
-  if (!pendingFootnotes.empty() && currentPage) {
-    for (const auto& [idx, fn] : pendingFootnotes) {
-      currentPage->addFootnote(fn.number, fn.href, fn.linkId);
-    }
-    pendingFootnotes.clear();
-  }
   // Apply bottom spacing after the paragraph (stored in pixels)
   if (blockStyle.marginBottom > 0) {
     currentPageNextY += blockStyle.marginBottom;

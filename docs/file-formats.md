@@ -1397,7 +1397,14 @@ cache reset. Reading progress is kept.
 
 ## `section.bin`
 
-### Version 142 (current development)
+### Version 143 (current development)
+
+Complete sections use 143 and suspended sections use `0xAA`. EPUB links
+and footnotes are assigned from the rendered text and images rather than
+source word counts, including when hyphenation splits words across lines.
+Both caches rebuild without changing saved progress or the binary payload.
+
+### Version 142
 
 Complete sections use 142 and suspended sections use `0xA9`. Anchor page
 numbers are resolved from rendered page boundaries instead of the parser's

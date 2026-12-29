@@ -198,7 +198,7 @@ bool CompactTableLayout::appendWord(const std::string_view text, const EpdFontFa
   return true;
 }
 
-bool CompactTableLayout::endCell(const std::vector<std::pair<int, FootnoteEntry>>& footnotes) {
+bool CompactTableLayout::endCell(const std::vector<FootnoteEntry>& footnotes) {
   if (fatal_ || !rowActive_ || !cellActive_ || cellCount_ == 0) return false;
   auto& cell = cells_[cellCount_ - 1];
   cell.tokenCount = static_cast<uint16_t>(tokenCount_ - cell.firstToken);
@@ -207,7 +207,7 @@ bool CompactTableLayout::endCell(const std::vector<std::pair<int, FootnoteEntry>
   if (!ensureFootnoteCapacity(static_cast<size_t>(rowFootnoteCount_) + toCapture)) return false;
   for (size_t i = 0; i < count; ++i) {
     if (rowFootnoteCount_ >= FOOTNOTE_LIMIT) break;
-    rowFootnotes_[rowFootnoteCount_++] = footnotes[i].second;
+    rowFootnotes_[rowFootnoteCount_++] = footnotes[i];
   }
   cellActive_ = false;
   return true;

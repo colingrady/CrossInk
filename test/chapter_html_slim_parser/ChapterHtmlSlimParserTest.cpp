@@ -837,7 +837,7 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   EXPECT_NE(static_cast<uint8_t>(style) & static_cast<uint8_t>(expectedStyle), 0u);
 
   ASSERT_EQ(parser.pendingFootnotes.size(), 1u);
-  const FootnoteEntry& footnote = parser.pendingFootnotes.front().second;
+  const FootnoteEntry& footnote = parser.pendingFootnotes.front();
   EXPECT_STREQ(footnote.href, expectedHref);
   ASSERT_NE(footnote.linkId, 0u);
   ASSERT_EQ(parser.currentTextBlock->wordBackgroundBlack.size(), 1u);
@@ -2977,15 +2977,97 @@ TEST_F(ChapterHtmlSlimParserTest, SingleHugeCallbackHonorsPreviewPageLimit) {
   EXPECT_EQ(parser.completedPageCount, 1);
 }
 
+TEST_F(ChapterHtmlSlimParserTest, HyphenatedWordsDoNotMoveFootnoteToEarlierPage) {
+  renderer.textAdvancePerChar = 4;
+  parser.viewportWidth = 28;
+  parser.viewportHeight = 16;
+  parser.hyphenationEnabled = true;
+  parser.currentTextBlock = std::make_unique<ParsedText>(true);
+  size_t renderedReferences = 0;
+  size_t emittedPages = 0;
+  const auto check = [&](const Page& page) {
+    bool visible = false;
+    for (const auto& element : page.elements) {
+      if (element->getTag() != TAG_PageLine) continue;
+      const auto& line = *static_cast<const PageLine&>(*element).getBlock();
+      for (uint16_t word = 0; word < line.wordCount(); ++word) visible |= line.wordLinkId(word) != 0;
+    }
+    EXPECT_EQ(page.footnotes.size(), visible ? 1u : 0u);
+    if (visible) {
+      ++renderedReferences;
+      if (!page.footnotes.empty()) EXPECT_STREQ(page.footnotes.front().href, "#note");
+    }
+    ++emittedPages;
+  };
+  parser.completePageFn = [&](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t, uint32_t) { check(*page); };
+  ChapterHtmlSlimParser::characterData(&parser, "hyphenation ", 12);
+  const XML_Char* attrs[] = {"href", "#note", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "a", attrs);
+  ChapterHtmlSlimParser::characterData(&parser, "note", 4);
+  ChapterHtmlSlimParser::endElement(&parser, "a");
+  parser.flushPartWordBuffer();
+  parser.makePages();
+  ASSERT_TRUE(parser.currentPage);
+  check(*parser.currentPage);
+  EXPECT_FALSE(parser.lowMemoryAbort);
+  EXPECT_GT(emittedPages, 1u);
+  EXPECT_EQ(renderedReferences, 1u);
+}
+
+TEST_F(ChapterHtmlSlimParserTest, ClosedLinkRetainsEveryVisiblePageAcrossPartialLayout) {
+  renderer.textAdvancePerChar = 4;
+  parser.viewportWidth = 28;
+  parser.viewportHeight = 16;
+  parser.hyphenationEnabled = true;
+  parser.currentTextBlock = std::make_unique<ParsedText>(true);
+  const XML_Char* attrs[] = {"href", "#note", nullptr};
+  ChapterHtmlSlimParser::startElement(&parser, "a", attrs);
+  ChapterHtmlSlimParser::characterData(&parser, "hyphenation hyphenation word", 28);
+  ChapterHtmlSlimParser::endElement(&parser, "a");
+  unsigned linkedPages = 0;
+  const auto check = [&](const Page& page) {
+    ASSERT_EQ(page.footnotes.size(), 1u);
+    EXPECT_STREQ(page.footnotes.front().href, "#note");
+    ++linkedPages;
+  };
+  parser.completePageFn = [&](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t, uint32_t) { check(*page); };
+  parser.flushLongTextRunIfNeeded(true);
+  ASSERT_EQ(parser.pendingFootnotes.size(), 1u);
+  parser.makePages();
+  ASSERT_TRUE(parser.currentPage);
+  check(*parser.currentPage);
+  EXPECT_GT(linkedPages, 2u);
+  EXPECT_TRUE(parser.pendingFootnotes.empty());
+}
+
+TEST_F(ChapterHtmlSlimParserTest, RepeatedDestinationKeepsDistinctVisibleReferences) {
+  renderer.textAdvancePerChar = 4;
+  parser.viewportWidth = 150;
+  const XML_Char* attrs[] = {"href", "#note", nullptr};
+  for (const auto* label : {"one", "two"}) {
+    ChapterHtmlSlimParser::startElement(&parser, "a", attrs);
+    ChapterHtmlSlimParser::characterData(&parser, label, 3);
+    ChapterHtmlSlimParser::endElement(&parser, "a");
+    ChapterHtmlSlimParser::characterData(&parser, " ", 1);
+  }
+  parser.makePages();
+  ASSERT_TRUE(parser.currentPage);
+  ASSERT_EQ(parser.currentPage->footnotes.size(), 2u);
+  EXPECT_NE(parser.currentPage->footnotes[0].linkId, parser.currentPage->footnotes[1].linkId);
+  EXPECT_STREQ(parser.currentPage->footnotes[0].number, "one");
+  EXPECT_STREQ(parser.currentPage->footnotes[1].number, "two");
+}
+
 TEST_F(ChapterHtmlSlimParserTest, SoftFlushLeavesTrailingFootnotesForFinalization) {
   renderer.textAdvancePerChar = 4;
   parser.viewportWidth = 40;
-  for (int i = 0; i < 8; ++i) parser.currentTextBlock->addWord("word", EpdFontFamily::REGULAR);
+  for (int i = 0; i < 7; ++i) parser.currentTextBlock->addWord("word", EpdFontFamily::REGULAR);
+  parser.currentTextBlock->addWord("note", EpdFontFamily::REGULAR, false, false, false, 1);
   FootnoteEntry note{};
   std::strcpy(note.number, "1");
   std::strcpy(note.href, "#note");
   note.linkId = 1;
-  parser.pendingFootnotes.push_back({8, note});
+  parser.pendingFootnotes.push_back(note);
   parser.flushLongTextRunIfNeeded(true);
   EXPECT_EQ(parser.pendingFootnotes.size(), 1u);
   parser.makePages();
@@ -3938,7 +4020,7 @@ TEST_F(ChapterHtmlSlimParserTest, LinkedSingleLetterKeepsItsTarget) {
   ChapterHtmlSlimParser::endElement(&parser, "span");
   ChapterHtmlSlimParser::endElement(&parser, "a");
   ASSERT_EQ(parser.pendingFootnotes.size(), 1u);
-  EXPECT_STREQ(parser.pendingFootnotes.front().second.href, "#note");
+  EXPECT_STREQ(parser.pendingFootnotes.front().href, "#note");
   ASSERT_EQ(parser.currentTextBlock->wordBackgroundBlack.size(), 1u);
   EXPECT_NE(parser.currentTextBlock->wordBackgroundBlack.front() & TextBlock::WORD_FLAG_LINK_ID_MASK, 0);
   ChapterHtmlSlimParser::endElement(&parser, "p");

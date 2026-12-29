@@ -1044,6 +1044,15 @@ int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const int pageWid
 }
 
 // Consumes data to minimize memory usage
+uint64_t ParsedText::bufferedLinkIds() const {
+  uint64_t ids = 0;
+  for (const auto flags : wordBackgroundBlack) {
+    const auto id = (flags & TextBlock::WORD_FLAG_LINK_ID_MASK) >> TextBlock::WORD_FLAG_LINK_ID_SHIFT;
+    ids |= uint64_t{1} << id;
+  }
+  return ids;
+}
+
 bool ParsedText::layoutAndExtractLines(
     const GfxRenderer& renderer, const int fontId, const uint16_t viewportWidth,
     const std::function<void(std::shared_ptr<TextBlock>, uint32_t, uint32_t)>& processLine, const bool includeLastLine,

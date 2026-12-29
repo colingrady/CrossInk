@@ -45,7 +45,7 @@ class CompactTableLayout final {
   bool appendWord(std::string_view text, EpdFontFamily::Style style, bool attachToPrevious, bool backgroundBlack,
                   uint8_t linkId, uint32_t sourceOffset = UINT32_MAX, bool hidden = false,
                   bool backgroundSpace = false);
-  bool endCell(const std::vector<std::pair<int, FootnoteEntry>>& footnotes);
+  bool endCell(const std::vector<FootnoteEntry>& footnotes);
   void markUnsupported() { unsupported_ = true; }
   bool unsupported() const { return unsupported_; }
   bool flattened() const { return flattened_; }

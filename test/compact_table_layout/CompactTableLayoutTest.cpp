@@ -295,7 +295,7 @@ TEST(CompactTableLayoutTest, FinishesRowsFromFixedFootnoteStorage) {
   std::strcpy(note.number, "7");
   std::strcpy(note.href, "#note-7");
   note.linkId = 1;
-  ASSERT_TRUE(layout.endCell({{0, note}}));
+  ASSERT_TRUE(layout.endCell({note}));
 
   TableFragmentRow row;
   uint32_t visibleOffset = 0;
@@ -555,11 +555,11 @@ TEST(CompactTableLayoutTest, SmallTableStatePromotesOnlyForLargeRowsAndKeepsAllC
     ASSERT_TRUE(layout.appendWord(word, EpdFontFamily::REGULAR, i > 0, false, 0));
   }
 
-  std::vector<std::pair<int, FootnoteEntry>> rowFootnotes;
+  std::vector<FootnoteEntry> rowFootnotes;
   for (const char* number : {"A", "B", "C"}) {
     FootnoteEntry entry;
     std::strcpy(entry.number, number);
-    rowFootnotes.emplace_back(0, entry);
+    rowFootnotes.push_back(entry);
   }
   ASSERT_TRUE(layout.endCell(rowFootnotes));
 

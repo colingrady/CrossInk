@@ -10,7 +10,11 @@
 
 #include <algorithm>
 
-std::vector<Hyphenator::BreakInfo> Hyphenator::breakOffsets(const std::string&, bool) { return {}; }
+std::vector<Hyphenator::BreakInfo> Hyphenator::breakOffsets(const std::string& word, bool) {
+  // Deterministic dictionary break for the footnote-placement fixture.
+  if (word == "hyphenation") return {{3, true}, {6, true}};
+  return {};
+}
 
 namespace BidiUtils {
 bool startsWithRtl(const char*, int) { return false; }
@@ -130,7 +134,7 @@ bool CompactTableLayout::beginCell(bool, uint8_t, uint32_t, const BlockStyle&) {
 bool CompactTableLayout::appendWord(std::string_view, EpdFontFamily::Style, bool, bool, uint8_t, uint32_t, bool, bool) {
   return true;
 }
-bool CompactTableLayout::endCell(const std::vector<std::pair<int, FootnoteEntry>>&) { return true; }
+bool CompactTableLayout::endCell(const std::vector<FootnoteEntry>&) { return true; }
 bool CompactTableLayout::visitCapturedParagraphs(ParagraphVisitor, void*) { return true; }
 CompactTableLayout::RowResult CompactTableLayout::finishRow(TableFragmentRow&, std::vector<FootnoteEntry>&, uint32_t&) {
   return RowResult::Ok;
