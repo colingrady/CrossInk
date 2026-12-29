@@ -4,6 +4,7 @@
 #include <Logging.h>
 #include <ObfuscationUtils.h>
 #include <Serialization.h>
+#include <SharedCredential.h>
 
 #include <algorithm>
 #include <cstring>
@@ -31,7 +32,7 @@ void WifiCredentialStore::toJson(JsonDocument& doc) const {
   for (const auto& cred : credentials) {
     JsonObject obj = arr.add<JsonObject>();
     obj["ssid"] = cred.ssid;
-    obj["password_obf"] = obfuscation::obfuscateToBase64(cred.password);
+    shared_credential::write(obj, shared_credential::Field::Password, cred.password);
   }
 }
 
@@ -45,6 +46,7 @@ bool WifiCredentialStore::fromJson(JsonVariantConst doc) {
   JsonArrayConst arr = doc["credentials"].as<JsonArrayConst>();
   credentials.reserve(std::min(arr.size(), MAX_NETWORKS));
   bool needsResave = false;
+  bool migrationSafe = true;
 
   for (JsonObjectConst obj : arr) {
     if (credentials.size() >= MAX_NETWORKS) break;
@@ -56,34 +58,17 @@ bool WifiCredentialStore::fromJson(JsonVariantConst doc) {
     }
 
     obfuscation::DecodeStatus status = obfuscation::DecodeStatus::INVALID;
-    cred.password = obfuscation::deobfuscateFromBase64(obj["password_obf"] | "", MAX_PASSWORD_LENGTH, &status);
-    if (status == obfuscation::DecodeStatus::TOO_LONG) {
-      LOG_ERR("WCS", "Skipping WiFi credential with oversized password: %s", cred.ssid.c_str());
-      needsResave = true;
-      continue;
-    }
-    if (status == obfuscation::DecodeStatus::LEGACY && !cred.password.empty()) {
-      needsResave = true;
-    }
-    if (status == obfuscation::DecodeStatus::INVALID || status == obfuscation::DecodeStatus::EMPTY ||
-        cred.password.empty()) {
-      const char* legacyPassword = obj["password"] | "";
-      if (strlen(legacyPassword) > MAX_PASSWORD_LENGTH) {
-        LOG_ERR("WCS", "Skipping WiFi credential with oversized plaintext password: %s", cred.ssid.c_str());
-        needsResave = true;
-        continue;
-      }
-      cred.password = legacyPassword;
-      if (!cred.password.empty()) needsResave = true;
-    }
-    if (status == obfuscation::DecodeStatus::INVALID && cred.password.empty()) {
+    cred.password =
+        shared_credential::read(obj, shared_credential::Field::Password, needsResave, status, MAX_PASSWORD_LENGTH);
+    if (status == obfuscation::DecodeStatus::TOO_LONG || status == obfuscation::DecodeStatus::INVALID) {
       LOG_ERR("WCS", "Skipping WiFi credential with unreadable password: %s", cred.ssid.c_str());
+      migrationSafe = false;
       continue;
     }
     credentials.push_back(std::move(cred));
   }
 
-  if (needsResave) {
+  if (needsResave && migrationSafe) {
     LOG_DBG("WCS", "Resaving JSON with obfuscated passwords");
     requestResave();
   }

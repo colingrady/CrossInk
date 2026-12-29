@@ -3,6 +3,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <ObfuscationUtils.h>
+#include <SharedCredential.h>
 
 #include <algorithm>
 #include <cstring>
@@ -104,7 +105,7 @@ void OpdsServerStore::toJson(JsonDocument& doc) const {
     obj["name"] = server.name;
     obj["url"] = server.url;
     obj["username"] = server.username;
-    obj["password_obf"] = obfuscation::obfuscateToBase64(server.password);
+    shared_credential::write(obj, shared_credential::Field::Password, server.password);
     obj["filenameFormat"] = opdsFilenameFormatToJson(server.filenameFormat);
     obj["useServerFilename"] = server.useServerFilename;
     obj["downloadFolder"] = server.downloadFolder;
@@ -114,7 +115,7 @@ void OpdsServerStore::toJson(JsonDocument& doc) const {
         auto slot = headers.add<JsonObject>();
         if (!header.name.empty()) {
           slot["name"] = header.name;
-          slot["value_obf"] = obfuscation::obfuscateToBase64(header.value);
+          shared_credential::write(slot, shared_credential::Field::HeaderValue, header.value);
         }
       }
     }
@@ -128,6 +129,7 @@ bool OpdsServerStore::fromJson(JsonVariantConst doc) {
   JsonArrayConst arr = doc["servers"].as<JsonArrayConst>();
   servers.reserve(std::min(arr.size(), MAX_SERVERS));
   bool needsResave = false;
+  bool migrationSafe = true;
 
   for (JsonObjectConst obj : arr) {
     if (servers.size() >= OpdsServerStore::MAX_SERVERS) break;
@@ -146,17 +148,10 @@ bool OpdsServerStore::fromJson(JsonVariantConst doc) {
       return false;
     }
     obfuscation::DecodeStatus status = obfuscation::DecodeStatus::INVALID;
-    server.password = obfuscation::deobfuscateFromBase64(obj["password_obf"] | "", &status);
-    if (status == obfuscation::DecodeStatus::LEGACY && !server.password.empty()) {
-      needsResave = true;
-    }
-    if (status == obfuscation::DecodeStatus::INVALID || status == obfuscation::DecodeStatus::EMPTY ||
-        server.password.empty()) {
-      server.password = obj["password"] | "";
-      if (!server.password.empty()) needsResave = true;
-    }
-    if (status == obfuscation::DecodeStatus::INVALID && server.password.empty()) {
+    server.password = shared_credential::read(obj, shared_credential::Field::Password, needsResave, status);
+    if (status == obfuscation::DecodeStatus::INVALID || status == obfuscation::DecodeStatus::TOO_LONG) {
       LOG_ERR("OPS", "Ignoring unreadable password for OPDS server: %s", server.name.c_str());
+      migrationSafe = false;
     }
     size_t i = 0;
     for (JsonObjectConst slot : obj["headers"].as<JsonArrayConst>()) {
@@ -164,24 +159,28 @@ bool OpdsServerStore::fromJson(JsonVariantConst doc) {
       HttpHeader header;
       const auto name = slot["name"].as<JsonString>();
       if (name.size() > 160) {
+        migrationSafe = false;
         ++i;
         continue;
       }
       if (!name.isNull()) header.name.assign(name.c_str(), name.size());
+      if (header.name.empty() && slot["value_obf"].isUnbound()) {
+        ++i;
+        continue;
+      }
       obfuscation::DecodeStatus headerStatus = obfuscation::DecodeStatus::INVALID;
-      header.value =
-          obfuscation::deobfuscateFromBase64(slot["value_obf"] | "", 160 - header.name.size(), &headerStatus);
-      if ((headerStatus == obfuscation::DecodeStatus::VALIDATED || headerStatus == obfuscation::DecodeStatus::LEGACY ||
-           headerStatus == obfuscation::DecodeStatus::EMPTY) &&
-          server.setCustomHeader(i, std::move(header))) {
-        if (headerStatus == obfuscation::DecodeStatus::LEGACY) needsResave = true;
+      header.value = shared_credential::read(slot, shared_credential::Field::HeaderValue, needsResave, headerStatus,
+                                             160 - header.name.size());
+      if (headerStatus == obfuscation::DecodeStatus::INVALID || headerStatus == obfuscation::DecodeStatus::TOO_LONG ||
+          !server.setCustomHeader(i, std::move(header))) {
+        migrationSafe = false;
       }
       ++i;
     }
     servers.push_back(std::move(server));
   }
 
-  if (needsResave) {
+  if (needsResave && migrationSafe) {
     LOG_DBG("OPS", "Resaving JSON with obfuscated passwords");
     requestResave();
   }

@@ -1,5 +1,8 @@
 add_executable(OpdsServerStoreTest
   OpdsServerStoreTest.cpp
+  SharedCredentialTest.cpp
+  ${REPO_ROOT}/lib/Serialization/SharedCredential.cpp
+  ${REPO_ROOT}/src/WifiCredentialStore.cpp
   ${REPO_ROOT}/src/OpdsServerStore.cpp
   ${REPO_ROOT}/src/util/UrlUtils.cpp
   ${REPO_ROOT}/lib/HttpHeader/HttpHeader.cpp

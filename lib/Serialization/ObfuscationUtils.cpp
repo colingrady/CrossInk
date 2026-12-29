@@ -120,7 +120,16 @@ std::string deobfuscateFromBase64(const char* encoded, DecodeStatus* status) {
   return deobfuscateFromBase64(encoded, std::numeric_limits<size_t>::max(), status);
 }
 
-std::string deobfuscateFromBase64(const char* encoded, const size_t maxPlaintextLength, DecodeStatus* status) {
+String obfuscateSharedToBase64(const std::string& plaintext) {
+  if (plaintext.empty()) return "";
+  std::string payload = plaintext;
+  xorTransform(payload);
+  return base64::encode(reinterpret_cast<const uint8_t*>(payload.data()), payload.size());
+}
+
+namespace {
+std::string decodePayload(const char* encoded, const size_t maxPlaintextLength, DecodeStatus* status,
+                          const bool allowValidated) {
   if (status) *status = DecodeStatus::INVALID;
   if (encoded == nullptr || encoded[0] == '\0') {
     if (status) *status = DecodeStatus::EMPTY;
@@ -134,10 +143,10 @@ std::string deobfuscateFromBase64(const char* encoded, const size_t maxPlaintext
     LOG_ERR("OBF", "Base64 decode size query failed (ret=%d)", ret);
     return "";
   }
-  const size_t maxPayloadLength =
-      maxPlaintextLength > std::numeric_limits<size_t>::max() - VALIDATED_PREFIX_LEN - CHECKSUM_LEN
-          ? std::numeric_limits<size_t>::max()
-          : maxPlaintextLength + VALIDATED_PREFIX_LEN + CHECKSUM_LEN;
+  const size_t overhead = allowValidated ? VALIDATED_PREFIX_LEN + CHECKSUM_LEN : 0;
+  const size_t maxPayloadLength = maxPlaintextLength > std::numeric_limits<size_t>::max() - overhead
+                                      ? std::numeric_limits<size_t>::max()
+                                      : maxPlaintextLength + overhead;
   if (decodedLen > maxPayloadLength) {
     LOG_ERR("OBF", "Decoded credential exceeds %zu byte limit", maxPlaintextLength);
     if (status) *status = DecodeStatus::TOO_LONG;
@@ -153,7 +162,7 @@ std::string deobfuscateFromBase64(const char* encoded, const size_t maxPlaintext
   result.resize(decodedLen);
 
   xorTransform(result);
-  if (hasValidatedPrefix(result)) {
+  if (allowValidated && hasValidatedPrefix(result)) {
     std::string plaintext;
     if (!decodeValidatedPayload(result, plaintext)) {
       return "";
@@ -176,6 +185,16 @@ std::string deobfuscateFromBase64(const char* encoded, const size_t maxPlaintext
 
   if (status) *status = DecodeStatus::LEGACY;
   return result;
+}
+
+}  // namespace
+
+std::string deobfuscateFromBase64(const char* encoded, size_t maxPlaintextLength, DecodeStatus* status) {
+  return decodePayload(encoded, maxPlaintextLength, status, true);
+}
+
+std::string deobfuscateSharedFromBase64(const char* encoded, size_t maxPlaintextLength, DecodeStatus* status) {
+  return decodePayload(encoded, maxPlaintextLength, status, false);
 }
 
 void selfTest() {

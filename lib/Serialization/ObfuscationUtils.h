@@ -33,6 +33,10 @@ void xorTransform(std::string& data, const uint8_t* key, size_t keyLen);
 // Obfuscate a plaintext string: XOR with hardware key, then base64-encode for JSON storage
 String obfuscateToBase64(const std::string& plaintext);
 
+// CrossPoint-compatible payload: integrity metadata is stored separately in JSON.
+String obfuscateSharedToBase64(const std::string& plaintext);
+std::string deobfuscateSharedFromBase64(const char* encoded, size_t maxPlaintextLength, DecodeStatus* status);
+
 // Decode base64 and de-obfuscate back to plaintext.
 // Returns empty string on invalid input; sets *ok to false if decode or validation fails.
 std::string deobfuscateFromBase64(const char* encoded, bool* ok = nullptr);

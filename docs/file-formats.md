@@ -2533,6 +2533,19 @@ binary settings version change is required.
 
 `/.crosspoint/opds.json` stores an optional `downloadFolder` string on each entry in `servers`. Missing or empty means inherit the global `opdsDownloadFolder` setting; `/` explicitly selects SD root. Other values are normalized absolute SD folder paths (at most 63 UTF-8 bytes). Existing files need no migration. No EPUB cache or settings binary format change is required.
 
+### Shared credential integrity
+
+The shared `/.crosspoint/wifi.json`, `opds.json`, and `koreader.json` stores
+use the CrossPoint-compatible device MAC XOR/base64 password payload in
+`password_obf`, with separate `password_len` (UTF-8 bytes) and
+`password_crc32` (IEEE CRC-32) fields. Shared custom headers use the same
+format with `value_obf`, `value_len`, and `value_crc32`. This detects accidental
+corruption; XOR obfuscation is not encryption. Valid older CrossInk CPV1 and
+CrossPoint payloads are migrated on successful loads; invalid entries are
+not automatically rewritten as empty credentials. CrossInk-only settings
+retain their existing validated format. Compatibility is on the same device,
+not between different MAC addresses.
+
 ### KOReader server configuration v3
 
 `/.crosspoint/koreader.json` adds `serverType` (0: CrossPoint, 1: KOSync, 2: Other) and up to two `headers` entries with `name` and device-obfuscated `value_obf`. Version 2 configurations retain their URL and opt-ins; the hosted default maps to CrossPoint and custom URLs to KOSync. The pre-v2 legacy-server migration remains separate. No EPUB cache layout changes.

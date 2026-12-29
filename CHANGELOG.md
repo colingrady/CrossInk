@@ -56,6 +56,7 @@
 
 ### Fixed
 
+- Keep saved Wi-Fi, OPDS, and reading sync credentials usable when switching between CrossInk and CrossPoint on the same device (#1077).
 - Use the reader’s wall clock for plugin event and reading-session timestamps instead of the loan-expiry clock floor (#1076).
 - Preserve Vietnamese accented letters when EPUB publisher styling converts text to uppercase or lowercase.
 - Dismiss touchscreen toggle feedback inside the control drawer, and allow the top-edge swipe to reopen the drawer when touch is disabled.

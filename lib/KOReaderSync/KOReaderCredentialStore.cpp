@@ -3,6 +3,7 @@
 #include <Logging.h>
 #include <MD5Builder.h>
 #include <ObfuscationUtils.h>
+#include <SharedCredential.h>
 
 namespace {
 // Default sync server URL. crosspoint-sync speaks the full KOSync protocol, so
@@ -23,14 +24,14 @@ void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
   // Serialize fields directly: public getters lazy-load and saveToFile() already
   // holds the store mutex. Calling a getter here could recursively load while locked.
   doc["username"] = username;
-  doc["password_obf"] = obfuscation::obfuscateToBase64(password);
+  shared_credential::write(doc.as<JsonObject>(), shared_credential::Field::Password, password);
   doc["serverUrl"] = serverUrl;
   doc["serverType"] = static_cast<uint8_t>(serverType);
   auto headers = doc["headers"].to<JsonArray>();
   for (const auto& header : customHeaders) {
     auto entry = headers.add<JsonObject>();
     entry["name"] = header.name;
-    entry["value_obf"] = obfuscation::obfuscateToBase64(header.value);
+    shared_credential::write(entry, shared_credential::Field::HeaderValue, header.value);
   }
   doc["matchMethod"] = static_cast<uint8_t>(matchMethod);
   doc["sendMetadata"] = sendMetadata;
@@ -49,17 +50,12 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
   std::string user = doc["username"] | "";
 
   bool needsResave = false;
+  bool migrationSafe = true;
   obfuscation::DecodeStatus status = obfuscation::DecodeStatus::INVALID;
-  std::string pass = obfuscation::deobfuscateFromBase64(doc["password_obf"] | "", &status);
-  if (status == obfuscation::DecodeStatus::LEGACY && !pass.empty()) {
-    needsResave = true;
-  }
-  if (status == obfuscation::DecodeStatus::INVALID || status == obfuscation::DecodeStatus::EMPTY || pass.empty()) {
-    pass = doc["password"] | "";
-    if (!pass.empty()) needsResave = true;
-  }
-  if (status == obfuscation::DecodeStatus::INVALID && pass.empty()) {
+  std::string pass = shared_credential::read(doc, shared_credential::Field::Password, needsResave, status);
+  if (status == obfuscation::DecodeStatus::INVALID || status == obfuscation::DecodeStatus::TOO_LONG) {
     LOG_ERR("KRS", "Ignoring unreadable KOReader password");
+    migrationSafe = false;
   }
 
   setCredentials(user, pass);
@@ -92,7 +88,20 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
   size_t headerIndex = 0;
   for (JsonObjectConst entry : doc["headers"].as<JsonArrayConst>()) {
     if (headerIndex == customHeaders.size()) break;
-    setCustomHeader(headerIndex++, entry["name"] | "", obfuscation::deobfuscateFromBase64(entry["value_obf"] | ""));
+    const auto name = entry["name"].as<JsonString>();
+    if (name.size() > 160) {
+      migrationSafe = false;
+      ++headerIndex;
+      continue;
+    }
+    obfuscation::DecodeStatus headerStatus = obfuscation::DecodeStatus::INVALID;
+    const auto value = shared_credential::read(entry, shared_credential::Field::HeaderValue, needsResave, headerStatus,
+                                               160 - name.size());
+    if (headerStatus == obfuscation::DecodeStatus::INVALID || headerStatus == obfuscation::DecodeStatus::TOO_LONG ||
+        !setCustomHeader(headerIndex, entry["name"] | "", value)) {
+      migrationSafe = false;
+    }
+    ++headerIndex;
   }
 
   uint8_t method = doc["matchMethod"] | (uint8_t)0;
@@ -125,7 +134,7 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
     needsResave = true;
   }
 
-  if (needsResave) {
+  if (needsResave && migrationSafe) {
     LOG_DBG("KRS", "Resaving KOReader credentials to update format");
     requestResave();
   }
