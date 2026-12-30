@@ -9,6 +9,7 @@
 bool KOReaderCredentialStore::hasCredentials() const { return true; }
 std::string KOReaderCredentialStore::getBaseUrl() const { return "https://sync.test"; }
 std::string KOReaderCredentialStore::getMd5Password() const { return "hash"; }
+std::string KOReaderCredentialStore::getBasicAuthorization() const { return "Basic fixture"; }
 SyncServerSupport KOReaderCredentialStore::getServerSupport() const { return SyncServerSupport::SUPPORTED; }
 
 namespace {

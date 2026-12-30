@@ -31,8 +31,23 @@ bool insufficientTlsHeap() {
 }
 
 // Only definitive answers update the persisted capability; transient failures keep it.
-void recordMissingApi(const int status) {
-  if (status == 404 || status == 405) KOREADER_STORE.setServerSupport(SyncServerSupport::UNSUPPORTED);
+bool isClippingEndpoint(const char* endpoint) { return strncmp(endpoint, "/api/v1/clippings/", 18) == 0; }
+
+void setCapability(const bool clippings, const SyncServerSupport support) {
+  if (clippings)
+    KOREADER_STORE.setClippingsSupport(support);
+  else
+    KOREADER_STORE.setServerSupport(support);
+}
+
+void recordMissingApi(const int status, const bool clippings = false) {
+  if (status == 404 || status == 405) setCapability(clippings, SyncServerSupport::UNSUPPORTED);
+}
+
+void addClippingAuth(freeink::SecureHttpClient& http, const char* endpoint) {
+  if (isClippingEndpoint(endpoint)) {
+    http.addHeader("Authorization", KOREADER_STORE.getBasicAuthorization());
+  }
 }
 
 template <typename HttpClient, typename Receive, typename Abort>
@@ -170,8 +185,8 @@ StatsUploadClient::Result StatsUploadClient::putBody(const char* endpoint, const
     LOG_ERR("StatsSync", "Insufficient memory for upload");
     return request.finish(Result::LowMemory);
   }
-  // Do not follow redirects or send Basic credentials: this API only needs
-  // the x-auth headers. Reuse the existing KOReader TLS policy.
+  // Do not follow redirects. Clippings also send Basic for compatible KOSync
+  // servers, just like progress. Stats keep the native x-auth scheme.
   http.setInsecure();
   http.setTimeout(timeoutMs);
   if (!http.begin(KOREADER_STORE.getBaseUrl() + endpoint)) {
@@ -184,6 +199,7 @@ StatsUploadClient::Result StatsUploadClient::putBody(const char* endpoint, const
   applyCustomHttpHeaders(http, KOREADER_STORE.getCustomHeaders());
   http.addHeader("x-auth-user", KOREADER_STORE.getUsername());
   http.addHeader("x-auth-key", KOREADER_STORE.getMd5Password());
+  addClippingAuth(http, endpoint);
   FsFile source;
   if (filePath && (!Storage.openFileForRead("StatsSync", filePath, source) || !source.size())) {
     LOG_ERR("StatsSync", "Cannot read upload file");
@@ -251,7 +267,8 @@ StatsUploadClient::Result StatsUploadClient::acceptUpload(const char* endpoint, 
   const bool counterIds = strncmp(endpoint, "/api/v1/stats/counters/", 23) == 0;
   const bool bookmarks = strncmp(endpoint, "/api/v1/bookmarks/", 18) == 0;
   const bool documents = strcmp(endpoint, "/api/v1/documents") == 0;
-  if (!relay && !sessionId && !counterIds && !bookmarks && !documents) recordMissingApi(status);
+  if (!relay && !sessionId && !counterIds && !bookmarks && !documents)
+    recordMissingApi(status, isClippingEndpoint(endpoint));
   if (status <= 0) return Result::Network;
   if (status == 401 || status == 403) return Result::Auth;
   if (status == 404 || status == 405) {
@@ -275,7 +292,7 @@ StatsUploadClient::Result StatsUploadClient::acceptUpload(const char* endpoint, 
   }
   uploadAcknowledgedAt = reply["until"].as<uint64_t>();
   // Only a valid extension reply proves support; a catch-all 200 page does not.
-  if (!relay && !bookmarks && !documents) KOREADER_STORE.setServerSupport(SyncServerSupport::SUPPORTED);
+  if (!relay && !bookmarks && !documents) setCapability(isClippingEndpoint(endpoint), SyncServerSupport::SUPPORTED);
   return Result::Ok;
 }
 
@@ -310,6 +327,7 @@ StatsUploadClient::Result StatsUploadClient::get(const char* endpoint, const cha
   applyCustomHttpHeaders(http, KOREADER_STORE.getCustomHeaders());
   http.addHeader("x-auth-user", KOREADER_STORE.getUsername());
   http.addHeader("x-auth-key", KOREADER_STORE.getMd5Password());
+  addClippingAuth(http, endpoint);
   // Stream escaped JSON to SD instead of reserving its worst-case size during TLS.
   FsFile file;
   if (!Storage.openFileForWrite("StatsSync", responsePath, file)) {
@@ -412,6 +430,67 @@ StatsUploadClient::Result StatsUploadClient::probe(const bool trustHtml) {
     return request.finish(Result::Unsupported);
   }
   KOREADER_STORE.setServerSupport(SyncServerSupport::SUPPORTED);
+  return request.finish(Result::Ok);
+}
+
+StatsUploadClient::Result StatsUploadClient::probeClippings(const bool trustHtml) {
+  constexpr char document[] = "00000000000000000000000000000000";
+  constexpr char endpoint[] = "/api/v1/clippings/00000000000000000000000000000000?cursor=0&limit=1&format=reader";
+  StatsRequest request("GET", endpoint, lastHttpCode);
+  if (!impl) return request.finish(Result::LowMemory);
+  auto& http = impl->http;
+  http.end();
+  if (insufficientTlsHeap()) return request.finish(Result::LowMemory);
+  http.setInsecure();
+  http.setTimeout(timeoutMs);
+  if (!http.begin(KOREADER_STORE.getBaseUrl() + endpoint)) return request.finish(Result::Network);
+  http.addHeader("Accept", "application/json");
+  applyCustomHttpHeaders(http, KOREADER_STORE.getCustomHeaders());
+  http.addHeader("x-auth-user", KOREADER_STORE.getUsername());
+  http.addHeader("x-auth-key", KOREADER_STORE.getMd5Password());
+  addClippingAuth(http, endpoint);
+
+  size_t used = 0;
+  const auto receive = [&](const uint8_t* data, size_t count) {
+    if (count >= sizeof(impl->response) - used) return false;
+    memcpy(impl->response + used, data, count);
+    used += count;
+    return true;
+  };
+#ifdef SIMULATOR
+  const int status = http.GET();
+  const auto& body = http.getString();
+  const bool complete = receive(reinterpret_cast<const uint8_t*>(body.c_str()), body.length());
+#else
+  const int status = getBytes(http, receive, [this] { return cancelled(); });
+  const bool complete = http.responseComplete();
+#endif
+  http.end();
+  lastHttpCode = status;
+  // GET may be unsupported on an upload-only server. A 405 does not
+  // establish that PUT is unavailable; preserve the last known capability.
+  if (status == 404) setCapability(true, SyncServerSupport::UNSUPPORTED);
+  if (status <= 0) return request.finish(Result::Network);
+  if (status == 401 || status == 403) return request.finish(Result::Auth);
+  if (status == 404 || status == 405) return request.finish(Result::Unsupported);
+  if (status != 200) return request.finish(Result::Server);
+  if (!complete) return request.finish(Result::InvalidResponse);
+  impl->response[used] = '\0';
+  JsonDocument reply;
+  if (deserializeJson(reply, impl->response)) {
+    // As with the stats probe, a confirmed server may have an HTML catch-all.
+    if (trustHtml && strchr(impl->response, '<') != nullptr) {
+      setCapability(true, SyncServerSupport::UNSUPPORTED);
+      return request.finish(Result::Unsupported);
+    }
+    return request.finish(Result::InvalidResponse);
+  }
+  if (!reply["document"].is<const char*>() || strcmp(reply["document"].as<const char*>(), document) != 0 ||
+      !reply["items"].is<JsonArray>() || !reply["more"].is<bool>() ||
+      !((reply["sync_version"] == 2 && reply["cursor"].is<uint64_t>()) ||
+        (reply["sync_version"].isNull() && reply["cursor"].isNull() && reply["until"].is<uint64_t>())))
+    return request.finish(Result::InvalidResponse);
+  setCapability(true, SyncServerSupport::SUPPORTED);
   return request.finish(Result::Ok);
 }
 

@@ -242,8 +242,11 @@ StatsUploadClient::Result ClippingsUpload::download(const std::string& path, con
     if (parsed != Result::Ok) return parsed;
     if (json["sync_version"].isNull() && json["cursor"].isNull() && json["until"].is<uint64_t>() &&
         json["document"].is<const char*>() && document == json["document"].as<const char*>() &&
-        json["more"].is<bool>() && json["items"].is<JsonArray>())
+        json["more"].is<bool>() && json["items"].is<JsonArray>()) {
+      json.clear();
+      if (!relay) KOREADER_STORE.setClippingsSupport(SyncServerSupport::SUPPORTED);
       return Result::Unsupported;
+    }
     if (json["sync_version"] != 2 || !json["document"].is<const char*>() ||
         document != json["document"].as<const char*>() || !json["cursor"].is<uint64_t>() || !json["more"].is<bool>() ||
         !json["items"].is<JsonArray>())
@@ -325,6 +328,9 @@ StatsUploadClient::Result ClippingsUpload::download(const std::string& path, con
         LOG_ERR("ClippingsSync", "Book clipping limit reached");
         return Result::InvalidResponse;
       }
+      // Do not persist capabilities while a page's decoded text is still resident.
+      json.clear();
+      if (!relay) KOREADER_STORE.setClippingsSupport(SyncServerSupport::SUPPORTED);
       return received ? Result::Ok : Result::Skipped;
     }
   }

@@ -56,6 +56,7 @@
 
 ### Fixed
 
+- Sync clippings with compatible servers such as Calibre-Web NextGen even when they do not support reading statistics (#1078).
 - Keep EPUB footnotes on the pages where their references are visible, including after hyphenated words (adapted from CrossPoint #4999).
 - Keep saved Wi-Fi, OPDS, and reading sync credentials usable when switching between CrossInk and CrossPoint on the same device (#1077).
 - Use the reader’s wall clock for plugin event and reading-session timestamps instead of the loan-expiry clock floor (#1076).

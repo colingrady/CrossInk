@@ -4,6 +4,7 @@
 #include <MD5Builder.h>
 #include <ObfuscationUtils.h>
 #include <SharedCredential.h>
+#include <base64.h>
 
 namespace {
 // Default sync server URL. crosspoint-sync speaks the full KOSync protocol, so
@@ -39,9 +40,11 @@ void KOReaderCredentialStore::toJson(JsonDocument& doc) const {
   doc["syncClippings"] = syncClippings;
   doc["syncBookmarks"] = syncBookmarks;
   doc["syncOnSleep"] = syncOnSleep;
-  if (serverSupport != SyncServerSupport::UNKNOWN && !serverSupportUrl.empty()) {
+  if ((serverSupport != SyncServerSupport::UNKNOWN || clippingsSupport != SyncServerSupport::UNKNOWN) &&
+      !serverSupportUrl.empty()) {
     doc["serverSupport"] = static_cast<uint8_t>(serverSupport);
     doc["serverSupportUrl"] = serverSupportUrl;
+    doc["clippingsSupport"] = static_cast<uint8_t>(clippingsSupport);
   }
   doc["syncBehavior"] = static_cast<uint8_t>(syncBehavior);
 }
@@ -122,6 +125,12 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
                       ? static_cast<SyncServerSupport>(support)
                       : SyncServerSupport::UNKNOWN;
 
+  // Older configs used one capability for two APIs; it cannot establish clipping support.
+  const uint8_t clips = doc["clippingsSupport"] | (uint8_t)0;
+  clippingsSupport = clips <= static_cast<uint8_t>(SyncServerSupport::UNSUPPORTED)
+                         ? static_cast<SyncServerSupport>(clips)
+                         : SyncServerSupport::UNKNOWN;
+
   const JsonVariantConst behaviorValue = doc["syncBehavior"];
   const bool missingBehavior = behaviorValue.isNull();
   uint8_t behavior = behaviorValue | static_cast<uint8_t>(KOReaderSyncBehavior::ASK_EVERY_TIME);
@@ -162,6 +171,13 @@ std::string KOReaderCredentialStore::getMd5Password() const {
   md5.calculate();
 
   return md5.toString().c_str();
+}
+
+std::string KOReaderCredentialStore::getBasicAuthorization() const {
+  ensureLoaded();
+  const std::string credentials = username + ":" + password;
+  const auto encoded = base64::encode(credentials.c_str());
+  return std::string("Basic ") + encoded.c_str();
 }
 
 bool KOReaderCredentialStore::hasCredentials() const {
@@ -205,14 +221,31 @@ SyncServerSupport KOReaderCredentialStore::getServerSupport() const {
   return base == serverSupportUrl ? serverSupport : SyncServerSupport::UNKNOWN;
 }
 
-void KOReaderCredentialStore::setServerSupport(const SyncServerSupport support) {
+SyncServerSupport KOReaderCredentialStore::getClippingsSupport() const {
+  ensureLoaded();
+  const auto base = getBaseUrl();
+  if (base == DEFAULT_SERVER_URL) return SyncServerSupport::SUPPORTED;
+  return base == serverSupportUrl ? clippingsSupport : SyncServerSupport::UNKNOWN;
+}
+
+void KOReaderCredentialStore::setServerSupport(const SyncServerSupport support) { setExtensionSupport(support, false); }
+
+void KOReaderCredentialStore::setClippingsSupport(const SyncServerSupport support) {
+  setExtensionSupport(support, true);
+}
+
+void KOReaderCredentialStore::setExtensionSupport(const SyncServerSupport support, const bool clippings) {
   ensureLoaded();
   std::string base = getBaseUrl();
   if (base == DEFAULT_SERVER_URL) return;  // Always supported; nothing to learn or persist.
-  if (support == serverSupport && base == serverSupportUrl) return;
-  serverSupport = support;
-  serverSupportUrl = std::move(base);
-  LOG_INF("KRS", "Sync server extensions: %s",
+  if (base != serverSupportUrl) {
+    serverSupport = clippingsSupport = SyncServerSupport::UNKNOWN;
+    serverSupportUrl = std::move(base);
+  }
+  auto& current = clippings ? clippingsSupport : serverSupport;
+  if (support == current) return;
+  current = support;
+  LOG_INF("KRS", "%s sync capability: %s", clippings ? "Clippings" : "Stats",
           support == SyncServerSupport::SUPPORTED     ? "supported"
           : support == SyncServerSupport::UNSUPPORTED ? "unsupported"
                                                       : "unknown");
@@ -226,7 +259,7 @@ bool KOReaderCredentialStore::getSyncStats() const {
 
 bool KOReaderCredentialStore::getSyncClippings() const {
   ensureLoaded();
-  return syncClippings && getServerSupport() != SyncServerSupport::UNSUPPORTED;
+  return syncClippings && getClippingsSupport() != SyncServerSupport::UNSUPPORTED;
 }
 
 void KOReaderCredentialStore::setSyncStats(const bool enabled) {

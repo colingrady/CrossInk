@@ -19,11 +19,11 @@ enum class KOReaderSyncBehavior : uint8_t {
   SMART = 1,           // Auto-resolve simple cases using furthest progress.
 };
 
-// Whether the configured server accepts the CrossPoint stats and clippings API.
+// Capability of one extension API on the configured server.
 enum class SyncServerSupport : uint8_t {
   UNKNOWN = 0,      // Not probed yet for the current server URL.
-  SUPPORTED = 1,    // CrossPoint Sync (or compatible) extensions are available.
-  UNSUPPORTED = 2,  // KOSync-only server: progress sync only.
+  SUPPORTED = 1,    // The extension API is available.
+  UNSUPPORTED = 2,  // This extension API is unavailable.
 };
 
 /**
@@ -49,8 +49,10 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   bool syncBookmarks = false;
   bool syncOnSleep = false;
   SyncServerSupport serverSupport = SyncServerSupport::UNKNOWN;
-  std::string serverSupportUrl;  // Base URL serverSupport was learned for.
-  bool sendMetadata = true;      // Send document metadata with progress sync
+  SyncServerSupport clippingsSupport = SyncServerSupport::UNKNOWN;
+  std::string serverSupportUrl;  // Base URL both capabilities were learned for.
+  void setExtensionSupport(SyncServerSupport support, bool clippings);
+  bool sendMetadata = true;  // Send document metadata with progress sync
   KOReaderSyncBehavior syncBehavior = KOReaderSyncBehavior::SMART;
 
   // Private constructor for singleton
@@ -77,6 +79,8 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
 
   // Get MD5 hash of password for API authentication
   std::string getMd5Password() const;
+  // Same Basic authorization value used for progress and clipping requests.
+  std::string getBasicAuthorization() const;
 
   // Check if credentials are set
   bool hasCredentials() const;
@@ -122,7 +126,7 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   }
 
   // Effective "include in sync" values: the user's choice, except that an
-  // unsupported server always reads as off.
+  // unsupported extension always reads as off.
   void setSyncStats(bool enabled);
   bool getSyncStats() const;
   void setSyncClippings(bool enabled);
@@ -138,11 +142,13 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
     return syncOnSleep;
   }
 
-  // Server capability for the current base URL. The default server is always
-  // CrossPoint Sync; other servers stay UNKNOWN until probed or an upload answers.
+  // Stats and clipping capabilities are independent for the current base URL.
+  // The default server supports both; other servers are UNKNOWN until checked.
   SyncServerSupport getServerSupport() const;
   // Persists only when the value changes for the current server.
   void setServerSupport(SyncServerSupport support);
+  SyncServerSupport getClippingsSupport() const;
+  void setClippingsSupport(SyncServerSupport support);
 
   // Sync behavior
   void setSyncBehavior(KOReaderSyncBehavior behavior);

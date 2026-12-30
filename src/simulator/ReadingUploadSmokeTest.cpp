@@ -74,12 +74,26 @@ bool prepareReadingUploadSmokeTest() {
   KOREADER_STORE.setSyncStats(true);
   require(!KOREADER_STORE.getSyncStats(), "unsupported server overrides an explicit choice");
 
+  require(KOREADER_STORE.getClippingsSupport() == SyncServerSupport::UNKNOWN,
+          "legacy stats cache does not disable clippings");
+  KOREADER_STORE.setSyncClippings(true);
+  require(KOREADER_STORE.getSyncClippings(), "legacy clippings choice is preserved");
+  KOREADER_STORE.setClippingsSupport(SyncServerSupport::SUPPORTED);
+  require(KOREADER_STORE.getServerSupport() == SyncServerSupport::UNSUPPORTED, "clippings do not enable stats");
+  JsonDocument splitSupport;
+  KOREADER_STORE.toJson(splitSupport);
+  require(KOREADER_STORE.fromJson(splitSupport.as<JsonVariantConst>()), "split capability reload");
+  require(KOREADER_STORE.getClippingsSupport() == SyncServerSupport::SUPPORTED && KOREADER_STORE.getSyncClippings() &&
+              KOREADER_STORE.getServerSupport() == SyncServerSupport::UNSUPPORTED,
+          "split capability persists");
   load(R"({"cfgVersion":2})");
   KOREADER_STORE.setCredentials("smoke", "smoke-password");
   KOREADER_STORE.setServerUrl(server);
   // Sync Reading Stats appears only once the server is known to accept stats.
-  if (std::getenv("CROSSINK_READING_TEST_STATS_ENTRY") || std::getenv("CROSSINK_READING_TEST_SUPPORTED"))
+  if (std::getenv("CROSSINK_READING_TEST_STATS_ENTRY") || std::getenv("CROSSINK_READING_TEST_SUPPORTED")) {
     KOREADER_STORE.setServerSupport(SyncServerSupport::SUPPORTED);
+    KOREADER_STORE.setClippingsSupport(SyncServerSupport::SUPPORTED);
+  }
   KOREADER_STORE.setSendMetadata(true);
   KOREADER_STORE.setSyncBehavior(std::getenv("CROSSINK_READING_TEST_ASK") ? KOReaderSyncBehavior::ASK_EVERY_TIME
                                                                           : KOReaderSyncBehavior::SMART);
@@ -90,6 +104,24 @@ bool prepareReadingUploadSmokeTest() {
   if (std::getenv("CROSSINK_KOSYNC_SETTINGS_TEST")) {
     KOREADER_STORE.setCustomHeader(0, "X-Proxy-Token", "fixture-secret");
     require(KOReaderSyncClient::authenticate() == KOReaderSyncClient::OK, "proxy authentication");
+    {
+      StatsUploadClient client;
+      require(client.probe(true) == StatsUploadClient::Result::Unsupported, "stats-only capability absent");
+      require(client.probeClippings(true) == StatsUploadClient::Result::Ok, "clippings-only capability available");
+      require(KOREADER_STORE.getServerSupport() == SyncServerSupport::UNSUPPORTED &&
+                  KOREADER_STORE.getClippingsSupport() == SyncServerSupport::SUPPORTED,
+              "separate authenticated capabilities");
+      constexpr char endpoint[] = "/api/v1/clippings/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+      constexpr char responsePath[] = "/.crosspoint/clip-probe-download.tmp";
+      require(client.put(endpoint, R"({"items":[{"id":"fixture","deleted":1}]})", 1) == StatsUploadClient::Result::Ok,
+              "authenticated clipping upload");
+      require(client.get(endpoint, responsePath, 256) == StatsUploadClient::Result::Ok,
+              "authenticated clipping download");
+      Storage.remove(responsePath);
+      require(KOREADER_STORE.getServerSupport() == SyncServerSupport::UNSUPPORTED &&
+                  KOREADER_STORE.getClippingsSupport() == SyncServerSupport::SUPPORTED,
+              "clipping requests do not enable reading stats");
+    }
     KOReaderProgress remote;
     require(KOReaderSyncClient::getProgress("percentage-fixture", remote) == KOReaderSyncClient::OK &&
                 remote.progress.empty() && remote.percentage == 0.625f,

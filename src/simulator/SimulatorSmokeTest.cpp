@@ -15267,6 +15267,7 @@ class SimulatorSmokeTest {
         }
         KOREADER_STORE.setServerUrl("http://kosync.invalid");
         KOREADER_STORE.setServerSupport(SyncServerSupport::UNSUPPORTED);
+        KOREADER_STORE.setClippingsSupport(SyncServerSupport::UNSUPPORTED);
         activityManager.requestUpdate();
         queueStep("Sync Server progress-only", SmokeStep::SyncServerCaptureUnsupported, 6);
         break;

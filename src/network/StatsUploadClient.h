@@ -36,11 +36,13 @@ class StatsUploadClient {
   // Bounded extension download to a temporary SD file, closed before returning.
   // Releases TLS before parsing; the caller owns removal of responsePath.
   Result get(const char* endpoint, const char* responsePath, size_t maxBytes);
-  // Read-only capability check against the stats summary endpoint. Records the
-  // answer in the credential store; Unsupported means a KOSync-only server.
+  // Read-only capability check against the stats summary endpoint. Records
+  // stats support independently from clipping support.
   // A non-JSON 200 (captive portal, proxy page) is only persisted when
   // `trustHtml` is set, i.e. right after the server accepted our credentials.
   Result probe(bool trustHtml = false);
+  // Independent, bounded, read-only clipping capability probe.
+  Result probeClippings(bool trustHtml = false);
   // Bounded calendar download. Old servers may omit this endpoint.
   Result downloadStreak();
   static int lastHttpCode;  // Foreground request; copy before starting another sync part.

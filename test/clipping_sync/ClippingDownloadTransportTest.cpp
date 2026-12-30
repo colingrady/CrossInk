@@ -16,6 +16,7 @@ class ClippingDownloadTransport : public ::testing::Test {
   void SetUp() override {
     failBookmarkRenameFrom.clear();
     testCredentials.support = SyncServerSupport::UNSUPPORTED;
+    testCredentials.clippingsSupport = SyncServerSupport::UNKNOWN;
     testHttp = {};
     ESP = {};
     Storage.files.clear();
@@ -30,6 +31,64 @@ class ClippingDownloadTransport : public ::testing::Test {
     EXPECT_FALSE(bookmarkMockWriting);
   }
 };
+
+TEST_F(ClippingDownloadTransport, ClippingOnlyServerAuthenticatesAndDoesNotEnableStats) {
+  StatsUploadClient client;
+  testHttp.status = 404;
+  testHttp.body = "{}";
+  EXPECT_EQ(client.probe(true), Result::Unsupported);
+  EXPECT_EQ(KOREADER_STORE.getServerSupport(), SyncServerSupport::UNSUPPORTED);
+  EXPECT_FALSE(testHttp.headers.contains("Authorization"));
+  testHttp.status = 200;
+  testHttp.body =
+      R"({"document":"00000000000000000000000000000000","sync_version":2,"cursor":0,"more":false,"items":[],"until":1})";
+  EXPECT_EQ(client.probeClippings(true), Result::Ok);
+  EXPECT_EQ(testHttp.headers.at("Authorization"), "Basic cmVhZGVyOnRlc3Q=");
+  EXPECT_EQ(testHttp.headers.at("x-auth-user"), "reader");
+  EXPECT_EQ(testHttp.headers.at("x-auth-key"), "reader");
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::SUPPORTED);
+  EXPECT_EQ(KOREADER_STORE.getServerSupport(), SyncServerSupport::UNSUPPORTED);
+  const char* endpoint = "/api/v1/clippings/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  testHttp.body = R"({"until":1,"accepted":1})";
+  EXPECT_EQ(client.put(endpoint, "{}", 1), Result::Ok);
+  EXPECT_EQ(testHttp.headers.at("Authorization"), "Basic cmVhZGVyOnRlc3Q=");
+  EXPECT_EQ(KOREADER_STORE.getServerSupport(), SyncServerSupport::UNSUPPORTED);
+  EXPECT_EQ(client.get(endpoint, PATH, LIMIT), Result::Ok);
+  EXPECT_EQ(testHttp.headers.at("Authorization"), "Basic cmVhZGVyOnRlc3Q=");
+  testHttp.status = 401;
+  EXPECT_EQ(client.probeClippings(true), Result::Auth);
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::SUPPORTED);
+  testHttp.status = 405;
+  EXPECT_EQ(client.get(endpoint, PATH, LIMIT), Result::Unsupported);
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::SUPPORTED);
+  EXPECT_EQ(client.probeClippings(true), Result::Unsupported);
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::SUPPORTED);
+  EXPECT_EQ(client.put(endpoint, "{}", 1), Result::Unsupported);
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::UNSUPPORTED);
+}
+
+TEST_F(ClippingDownloadTransport, ClippingProbeRejectsInvalidOrTooLargeResponses) {
+  StatsUploadClient client;
+  testHttp.body = "{}";
+  EXPECT_EQ(client.probeClippings(), Result::InvalidResponse);
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::UNKNOWN);
+  testHttp.body.assign(300, 'x');
+  EXPECT_EQ(client.probeClippings(), Result::InvalidResponse);
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::UNKNOWN);
+  testHttp.status = 405;
+  EXPECT_EQ(client.probeClippings(true), Result::Unsupported);
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::UNKNOWN);
+  testHttp.status = 404;
+  EXPECT_EQ(client.probeClippings(true), Result::Unsupported);
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::UNSUPPORTED);
+  testHttp.status = 200;
+  testHttp.body = R"({"until":1})";
+  EXPECT_EQ(client.put("/api/v1/stats/global", "{}", 0), Result::Ok);
+  EXPECT_EQ(KOREADER_STORE.getServerSupport(), SyncServerSupport::SUPPORTED);
+  EXPECT_EQ(KOREADER_STORE.getClippingsSupport(), SyncServerSupport::UNSUPPORTED);
+  EXPECT_FALSE(testHttp.headers.contains("Authorization"));
+  client.close();
+}
 
 TEST_F(ClippingDownloadTransport, UploadsAndRequiresCompleteAcknowledgment) {
 #ifdef CROSSINK_TEST_UPSTREAM_SDK

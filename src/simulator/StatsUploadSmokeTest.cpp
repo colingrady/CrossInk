@@ -305,6 +305,7 @@ void verifyStatsUploadContract() {
         Storage.remove((StatsStorage::localPath("/.crosspoint/global_stats.bin") + ".bak").c_str());
       }
       KOREADER_STORE.setServerSupport(SyncServerSupport::SUPPORTED);
+      KOREADER_STORE.setClippingsSupport(SyncServerSupport::SUPPORTED);
       const bool missingCounters = strncmp(mode, "missing-counters-", 17) == 0;
       Step failedStep = Step::Setup;  // Success must clear stale failure details.
       const bool skipped = strncmp(mode, "old-streak", 10) == 0 || strcmp(mode, "ok") == 0;
@@ -598,6 +599,7 @@ struct SyncDiagnosticsSmokeTest {
     KOREADER_STORE.setSyncStats(true);
     KOREADER_STORE.setSyncClippings(true);
     KOREADER_STORE.setServerSupport(SyncServerSupport::SUPPORTED);
+    KOREADER_STORE.setClippingsSupport(SyncServerSupport::SUPPORTED);
     const auto capture = [&](const char* name, Activity& activity) {
       RenderLock lock;
       activity.render(std::move(lock));

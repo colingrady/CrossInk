@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 inline struct TestHeap {
   unsigned free = 45000, largest = 30000;
@@ -10,6 +11,7 @@ inline struct TestHeap {
 } ESP;
 inline struct TestHttpReply {
   std::string body, uploaded;
+  std::map<std::string, std::string> headers;
   int status = 200;
   bool complete = true, validUrl = true, connected = false;
   unsigned streamedRequests = 0, timeout = 0;
@@ -24,10 +26,13 @@ class SecureHttpClient {
   void setTimeout(unsigned timeout) { testHttp.timeout = timeout; }
   bool begin(const std::string& url) {
     endpoint = url;
+    testHttp.headers.clear();
     return testHttp.validUrl;
   }
   template <class Value>
-  void addHeader(const char*, const Value&) {}
+  void addHeader(const char* name, const Value& value) {
+    testHttp.headers[name] = value;
+  }
   using Abort = std::function<bool()>;
   int GET(const Callback& callback, const Abort& abort = {}) {
     if (testHttp.onRequest) testHttp.onRequest(endpoint, "GET");

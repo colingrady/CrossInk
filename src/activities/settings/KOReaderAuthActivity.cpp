@@ -52,6 +52,7 @@ void KOReaderAuthActivity::performAuthentication() {
     // Re-check on every sign-in so a server upgrade or URL change is noticed.
     StatsUploadClient client;
     client.probe(true);  // Credentials were just accepted, so this is the real server.
+    client.probeClippings(true);
   }
 
   {
@@ -121,7 +122,8 @@ void KOReaderAuthActivity::render(RenderLock&&) {
     renderer.drawCenteredText(UI_10_FONT_ID, top + height + 10, tr(STR_SYNC_READY));
     // Tell the user up front what this server can receive besides progress.
     const auto support = KOREADER_STORE.getServerSupport();
-    if (support != SyncServerSupport::UNKNOWN) {
+    const auto clippings = KOREADER_STORE.getClippingsSupport();
+    if (support != SyncServerSupport::UNKNOWN && support == clippings) {
       const Rect textArea{screen.x + metrics.contentSidePadding, screen.y,
                           screen.width - metrics.contentSidePadding * 2, screen.height};
       UITheme::drawCenteredWrappedText(
