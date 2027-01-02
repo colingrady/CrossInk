@@ -54,7 +54,7 @@ On devices with **USB Drive** support, you can plug the reader into your compute
 2. Connect the reader to your computer with a USB-C cable.
 3. When you are done, eject the drive on your computer first, then unplug the cable.
 
-The reader returns to the Home screen once the drive is ejected or the cable is removed.
+The reader returns to the Home screen once the drive is ejected or the cable is removed. If USB Drive stays open on an X4 Pro or EEGO A4 after ejecting and unplugging, select **Disconnect USB Drive** on the reader and confirm.
 
 ## SD Card Firmware Update
 

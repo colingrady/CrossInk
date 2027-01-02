@@ -39,6 +39,14 @@
 #endif
 #endif
 
+// These USB Drive targets need a manual recovery path when TinyUSB stays
+// mounted after unplugging and there is no confirmed VBUS signal.
+#if CROSSINK_APP_CAP_USB_DRIVE && (FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_X4PRO) && !defined(SIMULATOR)
+#define CROSSINK_APP_USB_DRIVE_MANUAL_DISCONNECT 1
+#else
+#define CROSSINK_APP_USB_DRIVE_MANUAL_DISCONNECT 0
+#endif
+
 // These displays prepare the next EPUB page during refresh. Metalio uses a
 // separate idle queue and page history, which must survive menu interaction.
 #if (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_EEGO_A4) && !defined(SIMULATOR)
