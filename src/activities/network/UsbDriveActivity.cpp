@@ -17,7 +17,7 @@
 #include "fontIds.h"
 #include "util/SdDebugLog.h"
 
-#if FREEINK_DEVICE_EEGO_A4 && !defined(SIMULATOR)
+#if CROSSINK_APP_USB_DRIVE_MANUAL_DISCONNECT
 namespace {
 Rect disconnectButton(const GfxRenderer& renderer, const bool confirmButton) {
   const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
@@ -63,7 +63,7 @@ void UsbDriveActivity::onEnter() {
   Activity::onEnter();
   state = State::Unsupported;
   preparing = true;
-#if FREEINK_DEVICE_EEGO_A4 && !defined(SIMULATOR)
+#if CROSSINK_APP_USB_DRIVE_MANUAL_DISCONNECT
   confirmManualDisconnect = false;
   manualDisconnectPending = false;
   manualDisconnectDraining = false;
@@ -163,7 +163,7 @@ void UsbDriveActivity::loop() {
     return;
   }
 
-#if FREEINK_DEVICE_EEGO_A4 && !defined(SIMULATOR)
+#if CROSSINK_APP_USB_DRIVE_MANUAL_DISCONNECT
   if (manualDisconnectPending) {
     if (state == State::Ejected || state == State::Disconnected) {
       manualDisconnectPending = false;
@@ -236,10 +236,10 @@ void UsbDriveActivity::loop() {
   }
 }
 
-#if FREEINK_DEVICE_EEGO_A4 && !defined(SIMULATOR)
+#if CROSSINK_APP_USB_DRIVE_MANUAL_DISCONNECT
 void UsbDriveActivity::attemptManualDisconnect() {
-  // MSC mount and suspend indicate protocol state, not EEGO VBUS. Only an
-  // explicit request may close admission when there is no observed eject.
+  // A sleeping host can still own the mounted card. Require explicit
+  // confirmation before asking the transport to disconnect it.
   manualDisconnectAttemptAt = millis();
   if (Storage.disconnectUsbDriveHost()) {
     manualDisconnectPending = false;
@@ -272,7 +272,7 @@ void UsbDriveActivity::render(RenderLock&&) {
     CompactHeader::drawTitle(renderer, title);
   }
 
-#if FREEINK_DEVICE_EEGO_A4 && !defined(SIMULATOR)
+#if CROSSINK_APP_USB_DRIVE_MANUAL_DISCONNECT
   if (manualDisconnectPending || manualDisconnectDraining) {
     renderMessage(manualDisconnectDraining ? tr(STR_USB_DRIVE_DISCONNECT) : tr(STR_USB_DRIVE_ERROR));
     renderer.displayBuffer(screenTransitionRefresh.modeFor(0));
@@ -360,7 +360,7 @@ void UsbDriveActivity::restartToHome() {
   if (!Storage.endUsbDrive()) {
     LOG_ERR("USB", "USB Drive flush failed; retaining storage for retry");
     restartRequested = false;
-#if FREEINK_DEVICE_EEGO_A4 && !defined(SIMULATOR)
+#if CROSSINK_APP_USB_DRIVE_MANUAL_DISCONNECT
     manualDisconnectDraining = false;
 #endif
     forcedDisconnectRequestedAt = millis();

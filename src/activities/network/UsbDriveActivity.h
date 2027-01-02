@@ -1,5 +1,7 @@
 #pragma once
 
+#include <AppCapabilities.h>
+
 #include "activities/Activity.h"
 
 #if (FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4_PLUS) && !defined(SIMULATOR)
@@ -43,7 +45,7 @@ class UsbDriveActivity final : public Activity {
 #if (FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4_PLUS) && !defined(SIMULATOR)
   UsbDriveUnplugDetector unplugDetector;
 #endif
-#if FREEINK_DEVICE_EEGO_A4 && !defined(SIMULATOR)
+#if CROSSINK_APP_USB_DRIVE_MANUAL_DISCONNECT
   bool canRequestManualDisconnect() const;
   void attemptManualDisconnect();
   bool confirmManualDisconnect = false;
